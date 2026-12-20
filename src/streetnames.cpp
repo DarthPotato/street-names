@@ -1,4 +1,4 @@
-// Street Names 0.5: the street you're on, in the bottom right corner, GTA V style.
+// Street Names 0.6: the street you're on, in the bottom right corner, GTA V style.
 //
 // How the game names streets: PATHFIND::GET_STREET_NAME_AT_COORD gives a road's code (the joaat of its key in
 // common.rpf/data/levels/americas/locationnamelookups.meta, <RoadNames>), and that road's text key
@@ -7,7 +7,8 @@
 //
 // 1. Four times a second: the street (and at a junction the crossing street) at the player's spot. As in GTA V it
 //    shows in the bottom right corner for a few seconds, then fades: when you get into a vehicle, and when you press
-//    down on the d-pad. A moment without a street (a junction, a car park) keeps the last one for a while.
+//    down on the d-pad (not while the phone is out: there the d-pad moves through the phone). A moment without a
+//    street (a junction, a car park) keeps the last one for a while.
 // 2. With a waypoint set: its street, above that, with the street, and for a few seconds after you set it.
 // 3. Optional (StreetNames.ini, [StreetNames] map_dots=1; off by default): on the map, a small blue marker where you
 //    entered each street (the newest 16), and one on the waypoint, named with the street's text key, so hovering it
@@ -181,15 +182,15 @@ void scriptMain() {
     char ini[MAX_PATH];
     snprintf(ini, sizeof ini, "%sStreetNames.ini", g_dir);
     g_mapDots = GetPrivateProfileIntA("StreetNames", "map_dots", 0, ini) != 0;
-    logf("0.5 loaded (ViceHook %06X, game %u): %d streets (%s)", getHookVersion(), getGameVersion(), n,
+    logf("0.6 loaded (ViceHook %06X, game %u): %d streets (%s)", getHookVersion(), getGameVersion(), n,
          g_tableFromFile ? "from StreetNames.txt" : "built in");
     if (!nativeExists(kStreetNative)) {
         logf("this game has no GET_STREET_NAME_AT_COORD: nothing to do");
         showNotification("Street Names: the street native isn't in this game");
         for (;;) WAIT(1000);
     }
-    showNotification(n > 0 ? "Street Names 0.5: on (d-pad down shows the street)"
-                           : "Street Names 0.5: no street table, showing codes");
+    showNotification(n > 0 ? "Street Names 0.6: on (d-pad down shows the street)"
+                           : "Street Names 0.6: no street table, showing codes");
     logf("map dots: %s (StreetNames.ini [StreetNames] map_dots)", g_mapDots ? "on" : "off");
 
     Answer mine, shown;
@@ -265,7 +266,12 @@ void scriptMain() {
         }
         VhPad pad;
         bool down = getPadState(&pad) && (pad.buttons & kDpadDown);
-        if (down && !wasDown) showUntil = now + kShowMs;
+        if (down && !wasDown) {
+            Ped me = PLAYER::PLAYER_PED_ID();
+            bool phone = me.valid() && (PED::IS_PED_RUNNING_MOBILE_PHONE_TASK(me, TRUE) ||
+                                        PED::IS_PED_RUNNING_MOBILE_PHONE_TASK(me, FALSE));
+            if (!phone) showUntil = now + kShowMs;  // on the phone, the d-pad is the phone's
+        }
         wasDown = down;
         float a = shownAlpha(showUntil, now);
         float aw = a > shownAlpha(wayUntil, now) ? a : shownAlpha(wayUntil, now);

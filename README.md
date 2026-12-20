@@ -3,13 +3,16 @@
 A [ViceHook](https://github.com/0x000NULL/vicehook) plugin for GTA VI story mode: the street you're on, in the bottom
 right corner, GTA V style.
 
-- It shows for a few seconds when you get into a vehicle, and when you press **down on the d-pad**, with the
+![Street Names showing NW 3rd St, under the street's own sign](docs/screenshot.jpg)
+
+- It shows for a few seconds when you get into a vehicle, and when you press **down on the d-pad** (not while the
+  phone is out), with the
   crossing street at junctions.
 - With a waypoint set, its street shows too.
 - Optional (`StreetNames.ini`, `map_dots=1`): named markers on the map where you entered each street; hover one on
   the pause map to see the street's name.
 
-**Status: test build (0.5).** Tested in game. Made for GTA VI 1.0.2.1 (Xbox Series build) on PC under larp and its
+**Version 0.6.** Tested in game. Made for GTA VI 1.0.2.1 (Xbox Series build) on PC under larp and its
 forks (VODKA, larp-more-better). Not affiliated with Rockstar Games or Take-Two.
 
 ## Install
@@ -17,8 +20,8 @@ forks (VODKA, larp-more-better). Not affiliated with Rockstar Games or Take-Two.
 Needs **ViceHook 0.10.1 or newer** in your layer's mods folder
 ([releases](https://github.com/0x000NULL/vicehook/releases); Kerosene and ViceMenu installs already have it).
 
-- **Easiest:** download `street-names-0.5.0.zip` from this repo's Releases, then run ViceHook's installer with it (from
-  ViceHook 0.14's release zip, in a command prompt in its folder): `install.bat -Mod path\to\street-names-0.5.0.zip`. It puts
+- **Easiest:** download `street-names-0.6.0.zip` from this repo's Releases, then run ViceHook's installer with it (from
+  ViceHook 0.14's release zip, in a command prompt in its folder): `install.bat -Mod path\to\street-names-0.6.0.zip`. It puts
   the plugin into every launcher's mods folder it finds. `install.bat -RemoveMod street-names` takes it out again.
 - **By hand:** open the zip and copy `asi\StreetNames.asi` into your layer's mods folder, next to `ViceHook.dll`.
 
