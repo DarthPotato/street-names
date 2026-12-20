@@ -1,9 +1,9 @@
-// Street Names 0.4: the street you're on, in the bottom right corner, GTA V style.
+// Street Names 0.5: the street you're on, in the bottom right corner, GTA V style.
 //
 // How the game names streets: PATHFIND::GET_STREET_NAME_AT_COORD gives a road's code (the joaat of its key in
 // common.rpf/data/levels/americas/locationnamelookups.meta, <RoadNames>), and that road's text key
-// (STREET_..._NAME) names it in the game's text. StreetNames.txt, next to this .asi, lists every road as
-// <code> <text key hash> <name>; it's built from the player's own game files (tools/make_table.py).
+// (STREET_..._NAME) names it in the game's text. The plugin has the game's 409 roads built in as <code> <text key
+// hash> <name> (tools/make_table.py, then tools/table_to_inc.py); a StreetNames.txt next to the .asi overrides them.
 //
 // 1. Four times a second: the street (and at a junction the crossing street) at the player's spot. As in GTA V it
 //    shows in the bottom right corner for a few seconds, then fades: when you get into a vehicle, and when you press
@@ -66,11 +66,30 @@ constexpr int kMaxStreets = 2048;
 Street g_streets[kMaxStreets];
 int g_count = 0;
 
+struct BuiltInStreet {
+    uint32_t code, label;
+    const char* name;
+};
+const BuiltInStreet kBuiltInStreets[] = {
+#include "streets.inc"
+};
+bool g_tableFromFile = false;
+
 int loadTable() {
     char path[MAX_PATH];
     snprintf(path, sizeof path, "%sStreetNames.txt", g_dir);
     FILE* f = nullptr;
-    if (fopen_s(&f, path, "r") != 0 || !f) return -1;
+    if (fopen_s(&f, path, "r") != 0 || !f) {
+        for (const BuiltInStreet& b : kBuiltInStreets) {
+            if (g_count >= kMaxStreets) break;
+            Street& s = g_streets[g_count++];
+            s.code = b.code;
+            s.label = b.label;
+            strncpy_s(s.name, b.name, _TRUNCATE);
+        }
+        return g_count;
+    }
+    g_tableFromFile = true;
     char line[256];
     while (g_count < kMaxStreets && fgets(line, sizeof line, f)) {
         if (line[0] == '#') continue;
@@ -162,14 +181,15 @@ void scriptMain() {
     char ini[MAX_PATH];
     snprintf(ini, sizeof ini, "%sStreetNames.ini", g_dir);
     g_mapDots = GetPrivateProfileIntA("StreetNames", "map_dots", 0, ini) != 0;
-    logf("0.4 loaded (ViceHook %06X, game %u): %d streets in StreetNames.txt", getHookVersion(), getGameVersion(), n);
+    logf("0.5 loaded (ViceHook %06X, game %u): %d streets (%s)", getHookVersion(), getGameVersion(), n,
+         g_tableFromFile ? "from StreetNames.txt" : "built in");
     if (!nativeExists(kStreetNative)) {
         logf("this game has no GET_STREET_NAME_AT_COORD: nothing to do");
         showNotification("Street Names: the street native isn't in this game");
         for (;;) WAIT(1000);
     }
-    showNotification(n > 0 ? "Street Names 0.4: on (d-pad down shows the street)"
-                           : "Street Names 0.4: StreetNames.txt is missing, showing codes");
+    showNotification(n > 0 ? "Street Names 0.5: on (d-pad down shows the street)"
+                           : "Street Names 0.5: no street table, showing codes");
     logf("map dots: %s (StreetNames.ini [StreetNames] map_dots)", g_mapDots ? "on" : "off");
 
     Answer mine, shown;
