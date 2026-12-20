@@ -1,0 +1,281 @@
+// Street Names 0.4: the street you're on, in the bottom right corner, GTA V style.
+//
+// How the game names streets: PATHFIND::GET_STREET_NAME_AT_COORD gives a road's code (the joaat of its key in
+// common.rpf/data/levels/americas/locationnamelookups.meta, <RoadNames>), and that road's text key
+// (STREET_..._NAME) names it in the game's text. StreetNames.txt, next to this .asi, lists every road as
+// <code> <text key hash> <name>; it's built from the player's own game files (tools/make_table.py).
+//
+// 1. Four times a second: the street (and at a junction the crossing street) at the player's spot. As in GTA V it
+//    shows in the bottom right corner for a few seconds, then fades: when you get into a vehicle, and when you press
+//    down on the d-pad. A moment without a street (a junction, a car park) keeps the last one for a while.
+// 2. With a waypoint set: its street, above that, with the street, and for a few seconds after you set it.
+// 3. Optional (StreetNames.ini, [StreetNames] map_dots=1; off by default): on the map, a small blue marker where you
+//    entered each street (the newest 16), and one on the waypoint, named with the street's text key, so hovering it
+//    on the pause map shows the street's name.
+// 4. StreetNames.log, next to this .asi: each new street, and codes the table doesn't have.
+//
+// No settings, no keys. Remove StreetNames.asi from the mods folder to take it out (a plugin reload, Insert, or a
+// restart removes its markers).
+#include "natives.h"
+
+#include <cstdarg>
+#include <cstdio>
+#include <cstring>
+
+namespace {
+
+char g_dir[MAX_PATH] = {};  // the mods folder, with a trailing backslash
+bool g_mapDots = false;    // StreetNames.ini [StreetNames] map_dots
+char g_logPath[MAX_PATH] = {};
+
+constexpr uint64_t kStreetNative = 0x4B3E1B3FD14BEF8Dull;  // PATHFIND::GET_STREET_NAME_AT_COORD
+constexpr int kMaxMarkers = 16;
+constexpr DWORD kQueryMs = 250;
+constexpr DWORD kHoldMs = 4000;  // how long the last street stays shown when the game gives none
+constexpr DWORD kShowMs = 6000;  // how long the corner shows after getting in a vehicle or d-pad down
+constexpr DWORD kFadeMs = 1000;  // its last second fades out
+constexpr WORD kDpadDown = 0x0002;  // XINPUT_GAMEPAD_DPAD_DOWN
+
+void logf(const char* fmt, ...) {
+    char line[512];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof line, fmt, ap);
+    va_end(ap);
+    if (g_logPath[0]) {
+        FILE* f = nullptr;
+        if (fopen_s(&f, g_logPath, "a") == 0 && f) {
+            SYSTEMTIME t;
+            GetLocalTime(&t);
+            fprintf(f, "%04d-%02d-%02d %02d:%02d:%02d  %s\n", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond,
+                    line);
+            fclose(f);
+        }
+    }
+    char tagged[540];
+    snprintf(tagged, sizeof tagged, "[StreetNames] %s", line);
+    logLine(tagged);
+}
+
+// ---- The table ------------------------------------------------------------------------------------------------
+struct Street {
+    uint32_t code, label;
+    char name[64];
+};
+constexpr int kMaxStreets = 2048;
+Street g_streets[kMaxStreets];
+int g_count = 0;
+
+int loadTable() {
+    char path[MAX_PATH];
+    snprintf(path, sizeof path, "%sStreetNames.txt", g_dir);
+    FILE* f = nullptr;
+    if (fopen_s(&f, path, "r") != 0 || !f) return -1;
+    char line[256];
+    while (g_count < kMaxStreets && fgets(line, sizeof line, f)) {
+        if (line[0] == '#') continue;
+        unsigned code = 0, label = 0;
+        int used = 0;
+        if (sscanf_s(line, "%x\t%x\t%n", &code, &label, &used) < 2 || used <= 0) continue;
+        Street& s = g_streets[g_count];
+        s.code = code;
+        s.label = label;
+        strncpy_s(s.name, line + used, _TRUNCATE);
+        s.name[strcspn(s.name, "\r\n")] = 0;
+        if (s.code && s.name[0]) ++g_count;
+    }
+    fclose(f);
+    return g_count;
+}
+
+const Street* find(uint32_t code) {
+    if (!code) return nullptr;
+    for (int i = 0; i < g_count; ++i)
+        if (g_streets[i].code == code) return &g_streets[i];
+    return nullptr;
+}
+
+// A name to show: the table's, or the code when the table lacks it (logged once).
+const char* nameOf(uint32_t code, char* buf, size_t cap) {
+    if (const Street* s = find(code)) return s->name;
+    static uint32_t told[64];
+    static int nTold = 0;
+    bool known = false;
+    for (int i = 0; i < nTold; ++i) known |= told[i] == code;
+    if (!known && nTold < 64) {
+        told[nTold++] = code;
+        logf("code 0x%08X isn't in StreetNames.txt", code);
+    }
+    snprintf(buf, cap, "street 0x%08X", code);
+    return buf;
+}
+
+// ---- The game -------------------------------------------------------------------------------------------------
+struct Answer {
+    uint32_t street = 0, crossing = 0;
+};
+
+Answer streetAt(const Vector3& at) {
+    // The game writes one cell into each; 32 bytes each leaves room if it writes more.
+    alignas(16) uint64_t street[4] = {}, crossing[4] = {};
+    PATHFIND::GET_STREET_NAME_AT_COORD(at, (Any)(uintptr_t)street, (Any)(uintptr_t)crossing);
+    return {(uint32_t)street[0], (uint32_t)crossing[0]};
+}
+
+int g_markers[kMaxMarkers] = {};
+int g_next = 0;
+int g_waypointMarker = 0;
+
+int namedMarker(const Vector3& at, uint32_t style, uint32_t code) {
+    int id = mapMarkerAdd(at, style);
+    const Street* s = find(code);
+    if (id && s) mapMarkerName(id, s->label);
+    return id;
+}
+
+void dropMarker(const Vector3& at, uint32_t code) {
+    if (!g_mapDots) return;
+    if (g_markers[g_next]) mapMarkerRemove(g_markers[g_next]);
+    g_markers[g_next] = namedMarker(at, VH_MARKER_FRIENDLY, code);
+    g_next = (g_next + 1) % kMaxMarkers;
+}
+
+// ---- Drawing --------------------------------------------------------------------------------------------------
+// alpha 0..1 scales the colour's own alpha (and the shadow's).
+void drawShadowed(const char* text, float y, float size, uint32_t rgba, float alpha) {
+    const float x = 0.985f;
+    uint32_t a = (uint32_t)((rgba & 0xFF) * alpha), sa = (uint32_t)(0xB0 * alpha);
+    if (!a) return;
+    drawText(text, x + size * 0.06f, y + size * 0.07f, size, sa, 2);
+    drawText(text, x, y, size, (rgba & 0xFFFFFF00u) | a, 2);
+}
+
+// 1 while shown, fading to 0 over its last kFadeMs, 0 after.
+float shownAlpha(DWORD until, DWORD now) {
+    if ((int)(until - now) <= 0) return 0.0f;
+    DWORD left = until - now;
+    return left >= kFadeMs ? 1.0f : (float)left / kFadeMs;
+}
+
+void scriptMain() {
+    int n = loadTable();
+    char ini[MAX_PATH];
+    snprintf(ini, sizeof ini, "%sStreetNames.ini", g_dir);
+    g_mapDots = GetPrivateProfileIntA("StreetNames", "map_dots", 0, ini) != 0;
+    logf("0.4 loaded (ViceHook %06X, game %u): %d streets in StreetNames.txt", getHookVersion(), getGameVersion(), n);
+    if (!nativeExists(kStreetNative)) {
+        logf("this game has no GET_STREET_NAME_AT_COORD: nothing to do");
+        showNotification("Street Names: the street native isn't in this game");
+        for (;;) WAIT(1000);
+    }
+    showNotification(n > 0 ? "Street Names 0.4: on (d-pad down shows the street)"
+                           : "Street Names 0.4: StreetNames.txt is missing, showing codes");
+    logf("map dots: %s (StreetNames.ini [StreetNames] map_dots)", g_mapDots ? "on" : "off");
+
+    Answer mine, shown;
+    DWORD lastQuery = 0, lastSeen = 0;
+    bool lastHaveWay = false;
+    Vector3 lastWayAt;
+    uint32_t lastMarked = 0, wayStreet = 0;
+    char streetLine[96] = "", crossLine[112] = "", wayLine[112] = "";
+    DWORD showUntil = 0, wayUntil = 0;
+    bool wasSeated = false, wasDown = false;
+
+    for (;;) {
+        DWORD now = GetTickCount();
+        if (now - lastQuery >= kQueryMs) {
+            lastQuery = now;
+            Ped me = PLAYER::PLAYER_PED_ID();
+            if (me.valid()) {
+                Vector3 at = ENTITY::GET_ENTITY_COORDS(me, TRUE);
+                mine = streetAt(at);
+                bool seated = PED::IS_PED_SITTING_IN_ANY_VEHICLE(me) != 0;
+                if (seated && !wasSeated) showUntil = now + kShowMs;  // just got in
+                wasSeated = seated;
+                // At a junction the game may give only the crossing: then that's the street.
+                Answer a = mine;
+                if (!a.street && a.crossing) a = {a.crossing, 0};
+                if (a.street) {
+                    if (a.street != shown.street || a.crossing != shown.crossing) {
+                        char b1[32], b2[32];
+                        if (a.street != shown.street)
+                            logf("on %s (0x%08X) at %.1f, %.1f, %.1f", nameOf(a.street, b1, sizeof b1), a.street, at.x,
+                                 at.y, at.z);
+                        snprintf(streetLine, sizeof streetLine, "%s", nameOf(a.street, b1, sizeof b1));
+                        if (a.crossing)
+                            snprintf(crossLine, sizeof crossLine, "at %s", nameOf(a.crossing, b2, sizeof b2));
+                        else
+                            crossLine[0] = 0;
+                        shown = a;
+                    }
+                    if (a.street != lastMarked) {
+                        dropMarker(at, a.street);
+                        lastMarked = a.street;
+                    }
+                    lastSeen = now;
+                } else if (shown.street && now - lastSeen > kHoldMs) {
+                    shown = {};
+                    streetLine[0] = crossLine[0] = 0;
+                }
+            }
+            bool haveWay = HUD::IS_WAYPOINT_ACTIVE() != 0;
+            if (haveWay) {
+                Vector3 w = MAP::_GET_WAYPOINT_COORDS();
+                if (!lastHaveWay || w.x != lastWayAt.x || w.y != lastWayAt.y) {
+                    Answer wa = streetAt(w);
+                    wayStreet = wa.street ? wa.street : wa.crossing;
+                    char b[32];
+                    if (wayStreet)
+                        snprintf(wayLine, sizeof wayLine, "Waypoint: %s", nameOf(wayStreet, b, sizeof b));
+                    else
+                        snprintf(wayLine, sizeof wayLine, "Waypoint: no street there");
+                    logf("waypoint: %s (0x%08X / 0x%08X) at %.1f, %.1f, %.1f", wayLine + 10, wa.street, wa.crossing,
+                         w.x, w.y, w.z);
+                    if (g_waypointMarker) mapMarkerRemove(g_waypointMarker);
+                    g_waypointMarker = wayStreet && g_mapDots ? namedMarker(w, VH_MARKER_OBJECTIVE, wayStreet) : 0;
+                    lastWayAt = w;
+                    wayUntil = now + kShowMs;
+                }
+            } else if (lastHaveWay) {
+                if (g_waypointMarker) mapMarkerRemove(g_waypointMarker);
+                g_waypointMarker = 0;
+                wayLine[0] = 0;
+            }
+            lastHaveWay = haveWay;
+        }
+        VhPad pad;
+        bool down = getPadState(&pad) && (pad.buttons & kDpadDown);
+        if (down && !wasDown) showUntil = now + kShowMs;
+        wasDown = down;
+        float a = shownAlpha(showUntil, now);
+        float aw = a > shownAlpha(wayUntil, now) ? a : shownAlpha(wayUntil, now);
+        float y = 0.885f;
+        if (wayLine[0] && aw > 0) drawShadowed(wayLine, y - 0.032f, 0.020f, 0xF0D890FFu, aw);
+        if (a > 0) {
+            if (streetLine[0]) drawShadowed(streetLine, y, 0.030f, 0xFFFFFFFFu, a);
+            if (crossLine[0]) drawShadowed(crossLine, y + 0.036f, 0.020f, 0xE0E0E0FFu, a);
+        }
+        WAIT(0);
+    }
+}
+
+}  // namespace
+
+BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
+    if (reason == DLL_PROCESS_ATTACH) {
+        // ViceHook loads a copy from %TEMP%, but GetModuleFileName gives the mods folder's path.
+        char path[MAX_PATH];
+        DWORD n = GetModuleFileNameA(module, path, MAX_PATH);
+        if (n && n < MAX_PATH) {
+            if (char* slash = strrchr(path, '\\')) {
+                *(slash + 1) = 0;
+                strncpy_s(g_dir, path, _TRUNCATE);
+                snprintf(g_logPath, sizeof g_logPath, "%sStreetNames.log", g_dir);
+            }
+        }
+        scriptRegister(module, scriptMain);
+    } else if (reason == DLL_PROCESS_DETACH) {
+        scriptUnregister(module);
+    }
+    return TRUE;
+}
