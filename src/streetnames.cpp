@@ -1,4 +1,4 @@
-// Street Names 0.6: the street you're on, in the bottom right corner, GTA V style.
+// Street Names 0.6.1: the street you're on, in the bottom right corner, GTA V style.
 //
 // How the game names streets: PATHFIND::GET_STREET_NAME_AT_COORD gives a road's code (the joaat of its key in
 // common.rpf/data/levels/americas/locationnamelookups.meta, <RoadNames>), and that road's text key
@@ -182,15 +182,15 @@ void scriptMain() {
     char ini[MAX_PATH];
     snprintf(ini, sizeof ini, "%sStreetNames.ini", g_dir);
     g_mapDots = GetPrivateProfileIntA("StreetNames", "map_dots", 0, ini) != 0;
-    logf("0.6 loaded (ViceHook %06X, game %u): %d streets (%s)", getHookVersion(), getGameVersion(), n,
+    logf("0.6.1 loaded (ViceHook %06X, game %u): %d streets (%s)", getHookVersion(), getGameVersion(), n,
          g_tableFromFile ? "from StreetNames.txt" : "built in");
     if (!nativeExists(kStreetNative)) {
         logf("this game has no GET_STREET_NAME_AT_COORD: nothing to do");
         showNotification("Street Names: the street native isn't in this game");
         for (;;) WAIT(1000);
     }
-    showNotification(n > 0 ? "Street Names 0.6: on (d-pad down shows the street)"
-                           : "Street Names 0.6: no street table, showing codes");
+    showNotification(n > 0 ? "Street Names 0.6.1: on (d-pad down shows the street)"
+                           : "Street Names 0.6.1: no street table, showing codes");
     logf("map dots: %s (StreetNames.ini [StreetNames] map_dots)", g_mapDots ? "on" : "off");
 
     Answer mine, shown;
@@ -249,9 +249,9 @@ void scriptMain() {
                     if (wayStreet)
                         snprintf(wayLine, sizeof wayLine, "Waypoint: %s", nameOf(wayStreet, b, sizeof b));
                     else
-                        snprintf(wayLine, sizeof wayLine, "Waypoint: no street there");
-                    logf("waypoint: %s (0x%08X / 0x%08X) at %.1f, %.1f, %.1f", wayLine + 10, wa.street, wa.crossing,
-                         w.x, w.y, w.z);
+                        wayLine[0] = 0;  // not on a street: nothing to show
+                    logf("waypoint: %s (0x%08X / 0x%08X) at %.1f, %.1f, %.1f", wayLine[0] ? wayLine + 10 : "no street",
+                         wa.street, wa.crossing, w.x, w.y, w.z);
                     if (g_waypointMarker) mapMarkerRemove(g_waypointMarker);
                     g_waypointMarker = wayStreet && g_mapDots ? namedMarker(w, VH_MARKER_OBJECTIVE, wayStreet) : 0;
                     lastWayAt = w;
