@@ -5,14 +5,16 @@ right corner, GTA V style.
 
 ![Street Names showing NW 3rd St, under the street's own sign](docs/screenshot.jpg)
 
-- It shows for a few seconds when you get into a vehicle, and when you press **down on the d-pad** (not while the
-  phone is out), with the
+- It shows for a few seconds when you get into a vehicle, and whenever the game shows its HUD (**d-pad down**, or its
+  key on keyboard; in menus and on the phone d-pad down does other things and doesn't trigger it), with the
   crossing street at junctions.
 - With a waypoint set, its street shows too.
+- Settings (`StreetNames.ini`): `waypoint=0` hides the waypoint's street; `trigger=dpad` uses the raw d-pad instead of
+  the game's HUD button.
 - Optional (`StreetNames.ini`, `map_dots=1`): named markers on the map where you entered each street; hover one on
   the pause map to see the street's name.
 
-**Version 0.6.1.** Tested in game. Made for GTA VI 1.0.2.1 (Xbox Series build) on PC under larp and its
+**Version 0.7.0.** Tested in game. Made for GTA VI 1.0.2.1 (Xbox Series build) on PC under larp and its
 forks (VODKA, larp-more-better). Not affiliated with Rockstar Games or Take-Two.
 
 ## Install
@@ -20,8 +22,8 @@ forks (VODKA, larp-more-better). Not affiliated with Rockstar Games or Take-Two.
 Needs **ViceHook 0.10.1 or newer** in your layer's mods folder
 ([releases](https://github.com/0x000NULL/vicehook/releases); Kerosene and ViceMenu installs already have it).
 
-- **Easiest:** download `street-names-0.6.1.zip` from this repo's Releases, then run ViceHook's installer with it (from
-  ViceHook 0.14's release zip, in a command prompt in its folder): `install.bat -Mod path\to\street-names-0.6.1.zip`. It puts
+- **Easiest:** download `street-names-0.7.0.zip` from this repo's Releases, then run ViceHook's installer with it (from
+  ViceHook 0.14's release zip, in a command prompt in its folder): `install.bat -Mod path\to\street-names-0.7.0.zip`. It puts
   the plugin into every launcher's mods folder it finds. `install.bat -RemoveMod street-names` takes it out again.
   It doesn't find larp-more-better's folder on its own: add `-ModsFolder <its mods folder>`.
 - **By hand:** open the zip and copy `asi\StreetNames.asi` into your layer's mods folder, next to `ViceHook.dll`.
