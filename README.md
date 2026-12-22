@@ -25,8 +25,11 @@ Needs **ViceHook 0.10.1 or newer** in your layer's mods folder
 - **Easiest:** download `street-names-0.7.0.zip` from this repo's Releases, then run ViceHook's installer with it (from
   ViceHook 0.14's release zip, in a command prompt in its folder): `install.bat -Mod path\to\street-names-0.7.0.zip`. It puts
   the plugin into every launcher's mods folder it finds. `install.bat -RemoveMod street-names` takes it out again.
-  It doesn't find larp-more-better's folder on its own: add `-ModsFolder <its mods folder>`.
+  Launchers on any drive are found, larp-more-better too (tested with ViceHook 0.30). If yours isn't, add
+  `-ModsFolder <its mods folder>`.
 - **By hand:** open the zip and copy `asi\StreetNames.asi` into your layer's mods folder, next to `ViceHook.dll`.
+- **If you use VISE:** ViceHook's installer skips that launcher. Copy `asi\StreetNames.asi` into VISE's `plugins` folder
+  (next to `vise_core.dll`) instead.
 
 The game's 409 roads and their English names are built into the plugin. Optional: `StreetNames.ini` from this repo
 beside it, to turn the map markers on; a `StreetNames.txt` beside it (from `tools/make_table.py`, another language
