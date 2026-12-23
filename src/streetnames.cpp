@@ -9,7 +9,7 @@
 //    shows in the bottom right corner for a few seconds, then fades: when you get into a vehicle, and when the game
 //    reveals its HUD (its INPUT_REVEAL_HUD action: d-pad down, or the key it's mapped to; menus and the phone take that
 //    button for themselves, so they don't trigger it). StreetNames.ini trigger=dpad uses the raw d-pad instead (not
-//    while the phone is out). A moment without a street (a junction, a car park) keeps the last one for a while.
+//    while the phone is out). With on_turn=1 (off by default) also when you turn onto another street in a vehicle. A moment without a street (a junction, a car park) keeps the last one for a while.
 // 2. Optional (waypoint=1; off by default): the street your waypoint is on, above that ("to NW 3rd St"), with the street, and
 //    for a few seconds after you set it. Nothing is drawn while the phone is out.
 // 3. Optional (StreetNames.ini, [StreetNames] map_dots=1; off by default): on the map, a small blue marker where you
@@ -35,6 +35,8 @@ bool g_mapDots = false;    // StreetNames.ini [StreetNames] map_dots
 bool g_rawDpad = false;    // StreetNames.ini [StreetNames] trigger=dpad
 bool g_waypoint = false;   // StreetNames.ini [StreetNames] waypoint (1: also show the waypoint's street)
 bool g_showWaypoint = false;  // a menu just switched it on: show it
+bool g_onTurn = false;     // StreetNames.ini [StreetNames] on_turn (1: also show it when you turn onto another street)
+bool g_showStreet = false;    // a menu just switched it on: show the street
 HMODULE g_module = nullptr;
 constexpr uint32_t kRevealHud = 0xCF8A4ECAu;  // joaat("INPUT_REVEAL_HUD")
 
@@ -43,6 +45,7 @@ constexpr int kMaxMarkers = 16;
 constexpr DWORD kQueryMs = 250;
 constexpr DWORD kHoldMs = 4000;  // how long the last street stays shown when the game gives none
 constexpr DWORD kShowMs = 6000;  // how long the corner shows after getting in a vehicle or d-pad down
+constexpr DWORD kTurnMs = 1000;  // this long on another street before it counts as turned onto
 constexpr DWORD kFadeMs = 1000;  // its last second fades out
 constexpr WORD kDpadDown = 0x0002;  // XINPUT_GAMEPAD_DPAD_DOWN
 
@@ -190,8 +193,25 @@ float shownAlpha(DWORD until, DWORD now) {
     return left >= kFadeMs ? 1.0f : (float)left / kFadeMs;
 }
 
-void readWaypoint() {
+// Turning onto another street. Driving through a junction the game can name the other street for a moment, or for as long
+// as you wait there: the street you were on is the crossing then. So it counts once that's behind you, for kTurnMs.
+struct Turn {
+    uint32_t last = 0, next = 0;
+    DWORD since = 0;
+    bool update(uint32_t street, uint32_t crossing, DWORD now) {
+        if (!street || street == last || (last && crossing == last)) { next = 0; return false; }
+        if (!last) { last = street; return false; }  // the first one since the start
+        if (street != next) { next = street; since = now; return false; }
+        if (now - since < kTurnMs) return false;
+        last = street;
+        next = 0;
+        return true;
+    }
+};
+
+void readSwitches() {
     g_waypoint = _wtoi(files::iniText(kIni, kSection, L"waypoint", L"0").c_str()) != 0;
+    g_onTurn = _wtoi(files::iniText(kIni, kSection, L"on_turn", L"0").c_str()) != 0;
 }
 
 void scriptMain() {
@@ -203,6 +223,8 @@ void scriptMain() {
                   "[StreetNames]\n"
                   "; waypoint: 1 = also show the street your waypoint is on (also a switch in ViceMenu and Kerosene)\n"
                   "waypoint=0\n"
+                  "; on_turn: 1 = also show the name when you turn onto another street (also a switch in ViceMenu and Kerosene)\n"
+                  "on_turn=0\n"
                   "; map_dots: 1 = a named marker on the map where you entered each street\n"
                   "map_dots=0\n"
                   "; trigger: game = shows with the game's HUD. dpad = shows on d-pad down\n"
@@ -212,7 +234,7 @@ void scriptMain() {
     }
     g_mapDots = _wtoi(files::iniText(kIni, kSection, L"map_dots", L"0").c_str()) != 0;
     g_rawDpad = _wcsicmp(files::iniText(kIni, kSection, L"trigger", L"game").c_str(), L"dpad") == 0;
-    readWaypoint();
+    readSwitches();
     logf("0.7.3 loaded (ViceHook %06X, game %u): %d streets (%d from StreetNames.txt)", getHookVersion(), getGameVersion(), n, g_fromFile);
     if (!nativeExists(kStreetNative)) {
         logf("this game has no GET_STREET_NAME_AT_COORD: nothing to do");
@@ -228,6 +250,7 @@ void scriptMain() {
     bool lastHaveWay = false;
     Vector3 lastWayAt;
     uint32_t lastMarked = 0, wayStreet = 0;
+    Turn turn;
     char streetLine[96] = "", crossLine[112] = "", wayLine[112] = "";
     DWORD showUntil = 0, wayUntil = 0;
     bool wasSeated = false, wasDown = false, wasPhone = false, wayWaits = false;
@@ -243,6 +266,7 @@ void scriptMain() {
                 bool seated = PED::IS_PED_SITTING_IN_ANY_VEHICLE(me) != 0;
                 if (seated && !wasSeated) showUntil = now + kShowMs;  // just got in
                 wasSeated = seated;
+                if (turn.update(mine.street, mine.crossing, now) && seated && g_onTurn) showUntil = now + kShowMs;
                 // At a junction the game may give only the crossing: then that's the street.
                 Answer a = mine;
                 if (!a.street && a.crossing) a = {a.crossing, 0};
@@ -319,6 +343,7 @@ void scriptMain() {
             continue;
         }
         if (g_showWaypoint) { g_showWaypoint = false; showUntil = wayUntil = now + kShowMs; }
+        if (g_showStreet) { g_showStreet = false; showUntil = now + kShowMs; }
         if (wayWaits) { wayWaits = false; wayUntil = now + kShowMs; }
         float a = shownAlpha(showUntil, now);
         float aw = a > shownAlpha(wayUntil, now) ? a : shownAlpha(wayUntil, now);
@@ -334,23 +359,31 @@ void scriptMain() {
 
 }  // namespace
 
-// ---- The switch in ViceMenu and Kerosene ----------------------------------------------------------------------------
-const MenuSwitch kMenuSwitch = {"io.github.darthpotato.streetnames", "Street Names", "0.7.3", "Waypoint street",
-                                "On: also shows the street your waypoint is on."};
-bool menuSwitchGet() {
+// ---- The switches in ViceMenu and Kerosene --------------------------------------------------------------------------
+namespace {
+void readOnce() {  // Kerosene can ask before the script starts
     static bool read = false;
-    if (!read) { read = true; readWaypoint(); }  // Kerosene can ask before the script starts
-    return g_waypoint;
+    if (!read) { read = true; readSwitches(); }
 }
-void menuSwitchSet(bool on) {
-    menuSwitchGet();
-    g_waypoint = g_showWaypoint = on;
-    if (!files::iniWrite(kIni, kSection, L"waypoint", on ? L"1" : L"0")) {
+void saveSwitch(const wchar_t* key, const char* name, bool on) {
+    if (!files::iniWrite(kIni, kSection, key, on ? L"1" : L"0")) {
         logf("couldn't save StreetNames.ini (error %lu)", GetLastError());
         showNotification("Street Names: couldn't save the setting (read-only folder?). It counts until you close the game.");
     }
-    logf("waypoint street: %s (menu)", on ? "on" : "off");
+    logf("%s: %s (menu)", name, on ? "on" : "off");
 }
+bool waypointGet() { readOnce(); return g_waypoint; }
+void waypointSet(bool on) { readOnce(); g_waypoint = g_showWaypoint = on; saveSwitch(L"waypoint", "waypoint street", on); }
+bool onTurnGet() { readOnce(); return g_onTurn; }
+void onTurnSet(bool on) { readOnce(); g_onTurn = g_showStreet = on; saveSwitch(L"on_turn", "show on a new street", on); }
+}  // namespace
+
+const MenuMod kMenuMod = {"io.github.darthpotato.streetnames", "Street Names", "0.7.3"};
+const MenuSwitch kMenuSwitches[] = {
+    {"Waypoint street", "On: also shows the street your waypoint is on.", waypointGet, waypointSet},
+    {"Show on a new street", "On: also shows the name when you turn onto another street.", onTurnGet, onTurnSet},
+};
+const int kMenuSwitchCount = (int)(sizeof kMenuSwitches / sizeof *kMenuSwitches);
 
 BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {

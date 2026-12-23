@@ -11,6 +11,10 @@ right corner, GTA V style.
 - It hides while your phone is out.
 - It can also show the street your waypoint is on (off by default). Switch it in game: **ViceMenu > Plugins > Street Names** or
   **Kerosene > Addons > Street Names**. Without a menu: `waypoint=1` in `StreetNames.ini`.
+- It can also show the name when you turn onto another street in a vehicle (off by default): the switch **Show on a new street** in the
+  same place, or `on_turn=1`.
+- The game has a Street Names setting of its own, which shows the name when you enter a different street, in another spot. The two
+  work side by side. For everything in one corner, turn the game's off and this mod's switch on.
 - Setting (`StreetNames.ini`): `trigger=dpad` uses the raw d-pad instead of
   the game's HUD button.
 - Optional (`StreetNames.ini`, `map_dots=1`): named markers on the map where you entered each street; hover one on
@@ -46,7 +50,7 @@ street's name. Details: [gta6-mod-research](https://github.com/DarthPotato/gta6-
 
 ## Changes
 
-- **0.7.3:** works in folders with any letters in their name (a user name in another alphabet, say), makes its settings file by itself,
+- **0.7.3:** a switch to also show the name when you turn onto another street. Works in folders with any letters in their name (a user name in another alphabet, say), makes its settings file by itself,
   tells you when a setting can't be saved, and a damaged translation file no longer turns the names into codes.
 - **0.7.2:** the waypoint switch in ViceMenu and Kerosene.
 
