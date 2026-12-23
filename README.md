@@ -8,13 +8,13 @@ right corner, GTA V style.
 - It shows for a few seconds when you get into a vehicle, and whenever the game shows its HUD (**d-pad down**, or its
   key on keyboard; in menus and on the phone d-pad down does other things and doesn't trigger it), with the
   crossing street at junctions.
-- With a waypoint set, its street shows too.
-- Settings (`StreetNames.ini`): `waypoint=0` hides the waypoint's street; `trigger=dpad` uses the raw d-pad instead of
+- It hides while your phone is out.
+- Settings (`StreetNames.ini`): `waypoint=1` also shows the street your waypoint is on; `trigger=dpad` uses the raw d-pad instead of
   the game's HUD button.
 - Optional (`StreetNames.ini`, `map_dots=1`): named markers on the map where you entered each street; hover one on
   the pause map to see the street's name.
 
-**Version 0.7.0.** Tested in game. Made for GTA VI 1.0.2.1 (Xbox Series build) on PC under larp and its
+**Version 0.7.1.** Tested in game. Made for GTA VI 1.0.2.1 (Xbox Series build) on PC under larp and its
 forks (VODKA, larp-more-better). Not affiliated with Rockstar Games or Take-Two.
 
 ## Install
@@ -22,7 +22,7 @@ forks (VODKA, larp-more-better). Not affiliated with Rockstar Games or Take-Two.
 You need [ViceHook](https://github.com/0x000NULL/vicehook/releases/latest) 0.10.1 or newer (or VISE). Kerosene and ViceMenu installs already
 have ViceHook. Close the game first.
 
-**Easiest:** download [`street-names-0.7.0.zip`](https://github.com/DarthPotato/street-names/releases/latest) and drop it, still zipped, onto
+**Easiest:** download [`street-names-0.7.1.zip`](https://github.com/DarthPotato/street-names/releases/latest) and drop it, still zipped, onto
 `install.bat` in the ViceHook folder you unzipped (ViceHook 0.30 or newer).
 
 **By hand, one file:** open the zip and copy `asi\StreetNames.asi` into

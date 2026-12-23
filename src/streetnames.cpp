@@ -1,4 +1,4 @@
-// Street Names 0.7: the street you're on, in the bottom right corner, GTA V style.
+// Street Names 0.7.1: the street you're on, in the bottom right corner, GTA V style.
 //
 // How the game names streets: PATHFIND::GET_STREET_NAME_AT_COORD gives a road's code (the joaat of its key in
 // common.rpf/data/levels/americas/locationnamelookups.meta, <RoadNames>), and that road's text key
@@ -10,7 +10,8 @@
 //    reveals its HUD (its INPUT_REVEAL_HUD action: d-pad down, or the key it's mapped to; menus and the phone take that
 //    button for themselves, so they don't trigger it). StreetNames.ini trigger=dpad uses the raw d-pad instead (not
 //    while the phone is out). A moment without a street (a junction, a car park) keeps the last one for a while.
-// 2. With a waypoint set: its street, above that, with the street, and for a few seconds after you set it.
+// 2. Optional (waypoint=1; off by default): the street your waypoint is on, above that ("to NW 3rd St"), with the street, and
+//    for a few seconds after you set it. Nothing is drawn while the phone is out.
 // 3. Optional (StreetNames.ini, [StreetNames] map_dots=1; off by default): on the map, a small blue marker where you
 //    entered each street (the newest 16), and one on the waypoint, named with the street's text key, so hovering it
 //    on the pause map shows the street's name.
@@ -29,7 +30,7 @@ namespace {
 char g_dir[MAX_PATH] = {};  // the mods folder, with a trailing backslash
 bool g_mapDots = false;    // StreetNames.ini [StreetNames] map_dots
 bool g_rawDpad = false;    // StreetNames.ini [StreetNames] trigger=dpad
-bool g_waypoint = true;    // StreetNames.ini [StreetNames] waypoint (0: don't show the waypoint's street)
+bool g_waypoint = false;   // StreetNames.ini [StreetNames] waypoint (1: also show the waypoint's street)
 constexpr uint32_t kRevealHud = 0xCF8A4ECAu;  // joaat("INPUT_REVEAL_HUD")
 char g_logPath[MAX_PATH] = {};
 
@@ -174,9 +175,15 @@ void drawShadowed(const char* text, float y, float size, uint32_t rgba, float al
     drawText(text, x, y, size, (rgba & 0xFFFFFF00u) | a, 2);
 }
 
+// The player has the phone out (on foot or in a vehicle).
+bool phoneOut() {
+    Ped me = PLAYER::PLAYER_PED_ID();
+    return me.valid() && (PED::IS_PED_RUNNING_MOBILE_PHONE_TASK(me, TRUE) || PED::IS_PED_RUNNING_MOBILE_PHONE_TASK(me, FALSE));
+}
+
 // 1 while shown, fading to 0 over its last kFadeMs, 0 after.
 float shownAlpha(DWORD until, DWORD now) {
-    if ((int)(until - now) <= 0) return 0.0f;
+    if (!until || (int)(until - now) <= 0) return 0.0f;
     DWORD left = until - now;
     return left >= kFadeMs ? 1.0f : (float)left / kFadeMs;
 }
@@ -189,16 +196,16 @@ void scriptMain() {
     char trig[16] = "";
     GetPrivateProfileStringA("StreetNames", "trigger", "game", trig, sizeof trig, ini);
     g_rawDpad = _stricmp(trig, "dpad") == 0;
-    g_waypoint = GetPrivateProfileIntA("StreetNames", "waypoint", 1, ini) != 0;
-    logf("0.7 loaded (ViceHook %06X, game %u): %d streets (%s)", getHookVersion(), getGameVersion(), n,
+    g_waypoint = GetPrivateProfileIntA("StreetNames", "waypoint", 0, ini) != 0;
+    logf("0.7.1 loaded (ViceHook %06X, game %u): %d streets (%s)", getHookVersion(), getGameVersion(), n,
          g_tableFromFile ? "from StreetNames.txt" : "built in");
     if (!nativeExists(kStreetNative)) {
         logf("this game has no GET_STREET_NAME_AT_COORD: nothing to do");
         showNotification("Street Names: the street native isn't in this game");
         for (;;) WAIT(1000);
     }
-    showNotification(n > 0 ? "Street Names 0.7: on (shows with the game's HUD)"
-                           : "Street Names 0.7: no street table, showing codes");
+    showNotification(n > 0 ? "Street Names 0.7.1: on (shows with the game's HUD)"
+                           : "Street Names 0.7.1: no street table, showing codes");
     logf("map dots: %s; trigger: %s (StreetNames.ini)", g_mapDots ? "on" : "off", g_rawDpad ? "raw d-pad" : "the game's reveal-HUD action");
 
     Answer mine, shown;
@@ -208,7 +215,7 @@ void scriptMain() {
     uint32_t lastMarked = 0, wayStreet = 0;
     char streetLine[96] = "", crossLine[112] = "", wayLine[112] = "";
     DWORD showUntil = 0, wayUntil = 0;
-    bool wasSeated = false, wasDown = false;
+    bool wasSeated = false, wasDown = false, wasPhone = false, wayWaits = false;
 
     for (;;) {
         DWORD now = GetTickCount();
@@ -255,10 +262,10 @@ void scriptMain() {
                     wayStreet = wa.street ? wa.street : wa.crossing;
                     char b[32];
                     if (wayStreet)
-                        snprintf(wayLine, sizeof wayLine, "Waypoint: %s", nameOf(wayStreet, b, sizeof b));
+                        snprintf(wayLine, sizeof wayLine, "to %s", nameOf(wayStreet, b, sizeof b));
                     else
                         wayLine[0] = 0;  // not on a street: nothing to show
-                    logf("waypoint: %s (0x%08X / 0x%08X) at %.1f, %.1f, %.1f", wayLine[0] ? wayLine + 10 : "no street",
+                    logf("waypoint: %s (0x%08X / 0x%08X) at %.1f, %.1f, %.1f", wayLine[0] ? wayLine + 3 : "no street",
                          wa.street, wa.crossing, w.x, w.y, w.z);
                     if (g_waypointMarker) mapMarkerRemove(g_waypointMarker);
                     g_waypointMarker = wayStreet && g_mapDots ? namedMarker(w, VH_MARKER_OBJECTIVE, wayStreet) : 0;
@@ -275,22 +282,31 @@ void scriptMain() {
         if (g_rawDpad) {
             VhPad pad;
             bool down = getPadState(&pad) && (pad.buttons & kDpadDown);
-            if (down && !wasDown) {
-                Ped me = PLAYER::PLAYER_PED_ID();
-                bool phone = me.valid() && (PED::IS_PED_RUNNING_MOBILE_PHONE_TASK(me, TRUE) ||
-                                            PED::IS_PED_RUNNING_MOBILE_PHONE_TASK(me, FALSE));
-                if (!phone) showUntil = now + kShowMs;  // on the phone, the d-pad is the phone's
-            }
+            if (down && !wasDown && !phoneOut()) showUntil = now + kShowMs;  // on the phone, the d-pad is the phone's
             wasDown = down;
         } else if (PAD::IS_CONTROL_JUST_PRESSED(0, kRevealHud)) {  // the game's own "reveal HUD"
             showUntil = now + kShowMs;
             static int told = 0;
             if (told < 5) { ++told; logf("the game's reveal-HUD action fired: showing the street"); }
         }
+        // The phone sits in the same corner: nothing is drawn while it's out. A waypoint set on it shows afterwards.
+        const bool phone = phoneOut();
+        if (phone != wasPhone) {
+            static int told = 0;
+            if (told < 6) { ++told; logf(phone ? "phone out: hidden" : "phone away"); }
+            wasPhone = phone;
+        }
+        if (phone) {
+            if (shownAlpha(wayUntil, now) > 0) wayWaits = true;
+            showUntil = wayUntil = 0;
+            WAIT(0);
+            continue;
+        }
+        if (wayWaits) { wayWaits = false; wayUntil = now + kShowMs; }
         float a = shownAlpha(showUntil, now);
         float aw = a > shownAlpha(wayUntil, now) ? a : shownAlpha(wayUntil, now);
         float y = 0.885f;
-        if (g_waypoint && wayLine[0] && aw > 0) drawShadowed(wayLine, y - 0.032f, 0.020f, 0xF0D890FFu, aw);
+        if (g_waypoint && wayLine[0] && aw > 0) drawShadowed(wayLine, y - 0.032f, 0.020f, 0xFFFFFFFFu, aw);
         if (a > 0) {
             if (streetLine[0]) drawShadowed(streetLine, y, 0.030f, 0xFFFFFFFFu, a);
             if (crossLine[0]) drawShadowed(crossLine, y + 0.036f, 0.020f, 0xE0E0E0FFu, a);
