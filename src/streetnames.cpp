@@ -213,6 +213,8 @@ struct Turn {
 void readSwitches() {
     g_waypoint = _wtoi(files::iniText(kIni, kSection, L"waypoint", L"0").c_str()) != 0;
     g_onTurn = _wtoi(files::iniText(kIni, kSection, L"on_turn", L"0").c_str()) != 0;
+    WIN32_FILE_ATTRIBUTE_DATA there;  // a file from an older version: add the new line, so it can be found there
+    if (files::info(kIni, &there) && files::iniText(kIni, kSection, L"on_turn", L"").empty()) files::iniWrite(kIni, kSection, L"on_turn", L"0");
 }
 
 void scriptMain() {
@@ -224,7 +226,7 @@ void scriptMain() {
                   "[StreetNames]\n"
                   "; waypoint: 1 = also show the street your waypoint is on (also a switch in ViceMenu and Kerosene)\n"
                   "waypoint=0\n"
-                  "; on_turn: 1 = also show the name when you turn onto another street (also a switch in ViceMenu and Kerosene)\n"
+                  "; on_turn: 1 = also show the name when you turn onto another street in a vehicle (also a switch in ViceMenu and Kerosene)\n"
                   "on_turn=0\n"
                   "; map_dots: 1 = a named marker on the map where you entered each street\n"
                   "map_dots=0\n"
@@ -386,7 +388,7 @@ void onTurnSet(bool on) { readOnce(); g_onTurn = g_showStreet = on; saveSwitch(L
 const MenuMod kMenuMod = {"io.github.darthpotato.streetnames", "Street Names", "0.7.3"};
 const MenuSwitch kMenuSwitches[] = {
     {"Waypoint street", "On: also shows the street your waypoint is on.", waypointGet, waypointSet},
-    {"Show on a new street", "On: also shows the name when you turn onto another street.", onTurnGet, onTurnSet},
+    {"Show on a new street", "On: also shows the name when you turn onto another street in a vehicle.", onTurnGet, onTurnSet},
 };
 const int kMenuSwitchCount = (int)(sizeof kMenuSwitches / sizeof *kMenuSwitches);
 

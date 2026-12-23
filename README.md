@@ -50,7 +50,7 @@ street's name. Details: [gta6-mod-research](https://github.com/DarthPotato/gta6-
 
 ## Changes
 
-- **0.7.3:** a switch to also show the name when you turn onto another street. Works in folders with any letters in their name (a user name in another alphabet, say), makes its settings file by itself,
+- **0.7.3:** a switch to also show the name when you turn onto another street in a vehicle. Works in folders with any letters in their name (a user name in another alphabet, say), makes its settings file by itself,
   tells you when a setting can't be saved, and a damaged translation file no longer turns the names into codes.
 - **0.7.2:** the waypoint switch in ViceMenu and Kerosene.
 
