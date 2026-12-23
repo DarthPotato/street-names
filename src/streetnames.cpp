@@ -25,12 +25,16 @@
 #include <cstdio>
 #include <cstring>
 
+#include "menu_switch.h"
+
 namespace {
 
 char g_dir[MAX_PATH] = {};  // the mods folder, with a trailing backslash
 bool g_mapDots = false;    // StreetNames.ini [StreetNames] map_dots
 bool g_rawDpad = false;    // StreetNames.ini [StreetNames] trigger=dpad
 bool g_waypoint = false;   // StreetNames.ini [StreetNames] waypoint (1: also show the waypoint's street)
+bool g_showWaypoint = false;  // a menu just switched it on: show it
+HMODULE g_module = nullptr;
 constexpr uint32_t kRevealHud = 0xCF8A4ECAu;  // joaat("INPUT_REVEAL_HUD")
 char g_logPath[MAX_PATH] = {};
 
@@ -188,6 +192,12 @@ float shownAlpha(DWORD until, DWORD now) {
     return left >= kFadeMs ? 1.0f : (float)left / kFadeMs;
 }
 
+void readWaypoint() {
+    char ini[MAX_PATH];
+    snprintf(ini, sizeof ini, "%sStreetNames.ini", g_dir);
+    g_waypoint = GetPrivateProfileIntA("StreetNames", "waypoint", 0, ini) != 0;
+}
+
 void scriptMain() {
     int n = loadTable();
     char ini[MAX_PATH];
@@ -196,18 +206,19 @@ void scriptMain() {
     char trig[16] = "";
     GetPrivateProfileStringA("StreetNames", "trigger", "game", trig, sizeof trig, ini);
     g_rawDpad = _stricmp(trig, "dpad") == 0;
-    g_waypoint = GetPrivateProfileIntA("StreetNames", "waypoint", 0, ini) != 0;
-    logf("0.7.1 loaded (ViceHook %06X, game %u): %d streets (%s)", getHookVersion(), getGameVersion(), n,
+    readWaypoint();
+    logf("0.7.2 loaded (ViceHook %06X, game %u): %d streets (%s)", getHookVersion(), getGameVersion(), n,
          g_tableFromFile ? "from StreetNames.txt" : "built in");
     if (!nativeExists(kStreetNative)) {
         logf("this game has no GET_STREET_NAME_AT_COORD: nothing to do");
         showNotification("Street Names: the street native isn't in this game");
         for (;;) WAIT(1000);
     }
-    showNotification(n > 0 ? "Street Names 0.7.1: on (shows with the game's HUD)"
-                           : "Street Names 0.7.1: no street table, showing codes");
+    showNotification(n > 0 ? "Street Names 0.7.2: on (shows with the game's HUD)"
+                           : "Street Names 0.7.2: no street table, showing codes");
     logf("map dots: %s; trigger: %s (StreetNames.ini)", g_mapDots ? "on" : "off", g_rawDpad ? "raw d-pad" : "the game's reveal-HUD action");
 
+    logf("ViceMenu page: %s", menuSwitchAdd(g_module) ? "added" : "this ViceHook has no menu pages");
     Answer mine, shown;
     DWORD lastQuery = 0, lastSeen = 0;
     bool lastHaveWay = false;
@@ -302,6 +313,7 @@ void scriptMain() {
             WAIT(0);
             continue;
         }
+        if (g_showWaypoint) { g_showWaypoint = false; showUntil = wayUntil = now + kShowMs; }
         if (wayWaits) { wayWaits = false; wayUntil = now + kShowMs; }
         float a = shownAlpha(showUntil, now);
         float aw = a > shownAlpha(wayUntil, now) ? a : shownAlpha(wayUntil, now);
@@ -317,8 +329,26 @@ void scriptMain() {
 
 }  // namespace
 
+// ---- The switch in ViceMenu and Kerosene ----------------------------------------------------------------------------
+const MenuSwitch kMenuSwitch = {"io.github.darthpotato.streetnames", "Street Names", "0.7.2", "Waypoint street",
+                                "On: also shows the street your waypoint is on."};
+bool menuSwitchGet() {
+    static bool read = false;
+    if (!read) { read = true; readWaypoint(); }  // Kerosene can ask before the script starts
+    return g_waypoint;
+}
+void menuSwitchSet(bool on) {
+    menuSwitchGet();
+    g_waypoint = g_showWaypoint = on;
+    char ini[MAX_PATH];
+    snprintf(ini, sizeof ini, "%sStreetNames.ini", g_dir);
+    if (!WritePrivateProfileStringA("StreetNames", "waypoint", on ? "1" : "0", ini)) logf("couldn't save StreetNames.ini");
+    logf("waypoint street: %s (menu)", on ? "on" : "off");
+}
+
 BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
+        g_module = module;
         // ViceHook loads a copy from %TEMP%, but GetModuleFileName gives the mods folder's path.
         char path[MAX_PATH];
         DWORD n = GetModuleFileNameA(module, path, MAX_PATH);
