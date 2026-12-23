@@ -19,17 +19,18 @@ forks (VODKA, larp-more-better). Not affiliated with Rockstar Games or Take-Two.
 
 ## Install
 
-Needs **ViceHook 0.10.1 or newer** in your layer's mods folder
-([releases](https://github.com/0x000NULL/vicehook/releases); Kerosene and ViceMenu installs already have it).
+You need [ViceHook](https://github.com/0x000NULL/vicehook/releases/latest) 0.10.1 or newer (or VISE). Kerosene and ViceMenu installs already
+have ViceHook. Close the game first.
 
-- **Easiest:** download `street-names-0.7.0.zip` from this repo's Releases, then run ViceHook's installer with it (from
-  ViceHook 0.14's release zip, in a command prompt in its folder): `install.bat -Mod path\to\street-names-0.7.0.zip`. It puts
-  the plugin into every launcher's mods folder it finds. `install.bat -RemoveMod street-names` takes it out again.
-  Launchers on any drive are found, larp-more-better too (tested with ViceHook 0.30). If yours isn't, add
-  `-ModsFolder <its mods folder>`.
-- **By hand:** open the zip and copy `asi\StreetNames.asi` into your layer's mods folder, next to `ViceHook.dll`.
-- **If you use VISE:** ViceHook's installer skips that launcher. Copy `asi\StreetNames.asi` into VISE's `plugins` folder
-  (next to `vise_core.dll`) instead.
+**Easiest:** download [`street-names-0.7.0.zip`](https://github.com/DarthPotato/street-names/releases/latest) and drop it, still zipped, onto
+`install.bat` in the ViceHook folder you unzipped (ViceHook 0.30 or newer).
+
+**By hand, one file:** open the zip and copy `asi\StreetNames.asi` into
+
+- your launcher's `mods` folder, next to `ViceHook.dll`, or
+- if you use VISE: its `plugins` folder, next to `vise_core.dll`.
+
+**Remove:** delete `StreetNames.asi`, or run `install.bat -RemoveMod street-names`.
 
 The game's 409 roads and their English names are built into the plugin. Optional: `StreetNames.ini` from this repo
 beside it, to turn the map markers on; a `StreetNames.txt` beside it (from `tools/make_table.py`, another language
