@@ -55,11 +55,12 @@ void logf(const char* fmt, ...) {
     va_start(ap, fmt);
     vsnprintf(line, sizeof line, fmt, ap);
     va_end(ap);
-    if (FILE* f = files::open(L"StreetNames.log", L"a")) {
+    static FILE* f = files::open(L"StreetNames.log", L"a");  // stays open: opening it takes longer than writing to it
+    if (f) {
         SYSTEMTIME t;
         GetLocalTime(&t);
         fprintf(f, "%04d-%02d-%02d %02d:%02d:%02d  %s\n", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, line);
-        fclose(f);
+        fflush(f);
     }
     char tagged[540];
     snprintf(tagged, sizeof tagged, "[StreetNames] %s", line);
