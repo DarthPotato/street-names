@@ -16,7 +16,7 @@ right corner, GTA V style.
 - Optional (`StreetNames.ini`, `map_dots=1`): named markers on the map where you entered each street; hover one on
   the pause map to see the street's name.
 
-**Version 0.7.2.** Tested in game. Made for GTA VI 1.0.2.1 (Xbox Series build) on PC under larp and its
+**Version 0.7.3.** Tested in game. Made for GTA VI 1.0.2.1 (Xbox Series build) on PC under larp and its
 forks (VODKA, larp-more-better). Not affiliated with Rockstar Games or Take-Two.
 
 ## Install
@@ -24,7 +24,7 @@ forks (VODKA, larp-more-better). Not affiliated with Rockstar Games or Take-Two.
 You need [ViceHook](https://github.com/0x000NULL/vicehook/releases/latest) 0.10.1 or newer (or VISE). Kerosene and ViceMenu installs already
 have ViceHook. Close the game first.
 
-**Easiest:** download [`street-names-0.7.2.zip`](https://github.com/DarthPotato/street-names/releases/latest) and drop it, still zipped, onto
+**Easiest:** download [`street-names-0.7.3.zip`](https://github.com/DarthPotato/street-names/releases/latest) and drop it, still zipped, onto
 `install.bat` in the ViceHook folder you unzipped (ViceHook 0.30 or newer).
 
 **By hand, one file:** open the zip and copy `asi\StreetNames.asi` into
@@ -34,15 +34,21 @@ have ViceHook. Close the game first.
 
 **Remove:** delete `StreetNames.asi`, or run `install.bat -RemoveMod street-names`.
 
-The game's 409 roads and their English names are built into the plugin. Optional: `StreetNames.ini` from this repo
-beside it, to turn the map markers on; a `StreetNames.txt` beside it (from `tools/make_table.py`, another language
-for example) replaces the built-in table.
+The game's 409 roads and their English names are built into the plugin. `StreetNames.ini` appears next to the
+plugin the first time you play: change a line, save, and restart the game. Lines of a `StreetNames.txt` beside it (from
+`tools/make_table.py`, another language for example) replace or add single names.
 
 ## How it works
 
 `PATHFIND::GET_STREET_NAME_AT_COORD` gives a code for the street at a spot: the joaat of the road's key in
 `common.rpf/data/levels/americas/locationnamelookups.meta` (`<RoadNames>`), whose `<Name>` is the text key of the
 street's name. Details: [gta6-mod-research](https://github.com/DarthPotato/gta6-mod-research) (Street names).
+
+## Changes
+
+- **0.7.3:** works in folders with any letters in their name (a user name in another alphabet, say), makes its settings file by itself,
+  tells you when a setting can't be saved, and a damaged translation file no longer turns the names into codes.
+- **0.7.2:** the waypoint switch in ViceMenu and Kerosene.
 
 ## Build
 

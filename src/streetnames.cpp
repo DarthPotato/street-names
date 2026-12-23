@@ -1,4 +1,4 @@
-// Street Names 0.7.1: the street you're on, in the bottom right corner, GTA V style.
+// Street Names 0.7.3: the street you're on, in the bottom right corner, GTA V style.
 //
 // How the game names streets: PATHFIND::GET_STREET_NAME_AT_COORD gives a road's code (the joaat of its key in
 // common.rpf/data/levels/americas/locationnamelookups.meta, <RoadNames>), and that road's text key
@@ -25,18 +25,18 @@
 #include <cstdio>
 #include <cstring>
 
+#include "files.h"
 #include "menu_switch.h"
 
 namespace {
 
-char g_dir[MAX_PATH] = {};  // the mods folder, with a trailing backslash
+const wchar_t kIni[] = L"StreetNames.ini", kSection[] = L"StreetNames";
 bool g_mapDots = false;    // StreetNames.ini [StreetNames] map_dots
 bool g_rawDpad = false;    // StreetNames.ini [StreetNames] trigger=dpad
 bool g_waypoint = false;   // StreetNames.ini [StreetNames] waypoint (1: also show the waypoint's street)
 bool g_showWaypoint = false;  // a menu just switched it on: show it
 HMODULE g_module = nullptr;
 constexpr uint32_t kRevealHud = 0xCF8A4ECAu;  // joaat("INPUT_REVEAL_HUD")
-char g_logPath[MAX_PATH] = {};
 
 constexpr uint64_t kStreetNative = 0x4B3E1B3FD14BEF8Dull;  // PATHFIND::GET_STREET_NAME_AT_COORD
 constexpr int kMaxMarkers = 16;
@@ -52,15 +52,11 @@ void logf(const char* fmt, ...) {
     va_start(ap, fmt);
     vsnprintf(line, sizeof line, fmt, ap);
     va_end(ap);
-    if (g_logPath[0]) {
-        FILE* f = nullptr;
-        if (fopen_s(&f, g_logPath, "a") == 0 && f) {
-            SYSTEMTIME t;
-            GetLocalTime(&t);
-            fprintf(f, "%04d-%02d-%02d %02d:%02d:%02d  %s\n", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond,
-                    line);
-            fclose(f);
-        }
+    if (FILE* f = files::open(L"StreetNames.log", L"a")) {
+        SYSTEMTIME t;
+        GetLocalTime(&t);
+        fprintf(f, "%04d-%02d-%02d %02d:%02d:%02d  %s\n", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, line);
+        fclose(f);
     }
     char tagged[540];
     snprintf(tagged, sizeof tagged, "[StreetNames] %s", line);
@@ -83,35 +79,37 @@ struct BuiltInStreet {
 const BuiltInStreet kBuiltInStreets[] = {
 #include "streets.inc"
 };
-bool g_tableFromFile = false;
+int g_fromFile = 0;
 
+// The built-in names; lines of a StreetNames.txt replace or add single ones.
 int loadTable() {
-    char path[MAX_PATH];
-    snprintf(path, sizeof path, "%sStreetNames.txt", g_dir);
-    FILE* f = nullptr;
-    if (fopen_s(&f, path, "r") != 0 || !f) {
-        for (const BuiltInStreet& b : kBuiltInStreets) {
-            if (g_count >= kMaxStreets) break;
-            Street& s = g_streets[g_count++];
-            s.code = b.code;
-            s.label = b.label;
-            strncpy_s(s.name, b.name, _TRUNCATE);
-        }
-        return g_count;
+    for (const BuiltInStreet& b : kBuiltInStreets) {
+        if (g_count >= kMaxStreets) break;
+        Street& s = g_streets[g_count++];
+        s.code = b.code;
+        s.label = b.label;
+        strncpy_s(s.name, b.name, _TRUNCATE);
     }
-    g_tableFromFile = true;
+    FILE* f = files::open(L"StreetNames.txt", L"r");
+    if (!f) return g_count;
     char line[256];
-    while (g_count < kMaxStreets && fgets(line, sizeof line, f)) {
+    while (fgets(line, sizeof line, f)) {
         if (line[0] == '#') continue;
         unsigned code = 0, label = 0;
         int used = 0;
         if (sscanf_s(line, "%x\t%x\t%n", &code, &label, &used) < 2 || used <= 0) continue;
-        Street& s = g_streets[g_count];
+        char* name = line + used;
+        name[strcspn(name, "\r\n")] = 0;
+        if (!code || !name[0]) continue;
+        int i = 0;
+        while (i < g_count && g_streets[i].code != code) ++i;
+        if (i >= kMaxStreets) break;
+        Street& s = g_streets[i];
         s.code = code;
         s.label = label;
-        strncpy_s(s.name, line + used, _TRUNCATE);
-        s.name[strcspn(s.name, "\r\n")] = 0;
-        if (s.code && s.name[0]) ++g_count;
+        strncpy_s(s.name, name, _TRUNCATE);
+        if (i == g_count) ++g_count;
+        ++g_fromFile;
     }
     fclose(f);
     return g_count;
@@ -133,7 +131,7 @@ const char* nameOf(uint32_t code, char* buf, size_t cap) {
     for (int i = 0; i < nTold; ++i) known |= told[i] == code;
     if (!known && nTold < 64) {
         told[nTold++] = code;
-        logf("code 0x%08X isn't in StreetNames.txt", code);
+        logf("code 0x%08X isn't in the table", code);
     }
     snprintf(buf, cap, "street 0x%08X", code);
     return buf;
@@ -193,29 +191,35 @@ float shownAlpha(DWORD until, DWORD now) {
 }
 
 void readWaypoint() {
-    char ini[MAX_PATH];
-    snprintf(ini, sizeof ini, "%sStreetNames.ini", g_dir);
-    g_waypoint = GetPrivateProfileIntA("StreetNames", "waypoint", 0, ini) != 0;
+    g_waypoint = _wtoi(files::iniText(kIni, kSection, L"waypoint", L"0").c_str()) != 0;
 }
 
 void scriptMain() {
     int n = loadTable();
-    char ini[MAX_PATH];
-    snprintf(ini, sizeof ini, "%sStreetNames.ini", g_dir);
-    g_mapDots = GetPrivateProfileIntA("StreetNames", "map_dots", 0, ini) != 0;
-    char trig[16] = "";
-    GetPrivateProfileStringA("StreetNames", "trigger", "game", trig, sizeof trig, ini);
-    g_rawDpad = _stricmp(trig, "dpad") == 0;
+    WIN32_FILE_ATTRIBUTE_DATA there;
+    if (!files::info(kIni, &there)) {  // the first time: a settings file to change
+        if (FILE* f = files::open(kIni, L"w")) {
+            fputs("; Street Names. Change a line, save, and restart the game.\n"
+                  "[StreetNames]\n"
+                  "; waypoint: 1 = also show the street your waypoint is on (also a switch in ViceMenu and Kerosene)\n"
+                  "waypoint=0\n"
+                  "; map_dots: 1 = a named marker on the map where you entered each street\n"
+                  "map_dots=0\n"
+                  "; trigger: game = shows with the game's HUD. dpad = shows on d-pad down\n"
+                  "trigger=game\n", f);
+            fclose(f);
+        }
+    }
+    g_mapDots = _wtoi(files::iniText(kIni, kSection, L"map_dots", L"0").c_str()) != 0;
+    g_rawDpad = _wcsicmp(files::iniText(kIni, kSection, L"trigger", L"game").c_str(), L"dpad") == 0;
     readWaypoint();
-    logf("0.7.2 loaded (ViceHook %06X, game %u): %d streets (%s)", getHookVersion(), getGameVersion(), n,
-         g_tableFromFile ? "from StreetNames.txt" : "built in");
+    logf("0.7.3 loaded (ViceHook %06X, game %u): %d streets (%d from StreetNames.txt)", getHookVersion(), getGameVersion(), n, g_fromFile);
     if (!nativeExists(kStreetNative)) {
         logf("this game has no GET_STREET_NAME_AT_COORD: nothing to do");
         showNotification("Street Names: the street native isn't in this game");
         for (;;) WAIT(1000);
     }
-    showNotification(n > 0 ? "Street Names 0.7.2: on (shows with the game's HUD)"
-                           : "Street Names 0.7.2: no street table, showing codes");
+    showNotification(g_rawDpad ? "Street Names 0.7.3: on (shows on d-pad down)" : "Street Names 0.7.3: on (shows with the game's HUD)");
     logf("map dots: %s; trigger: %s (StreetNames.ini)", g_mapDots ? "on" : "off", g_rawDpad ? "raw d-pad" : "the game's reveal-HUD action");
 
     logf("ViceMenu page: %s", menuSwitchAdd(g_module) ? "added" : "this ViceHook has no menu pages");
@@ -262,6 +266,7 @@ void scriptMain() {
                     lastSeen = now;
                 } else if (shown.street && now - lastSeen > kHoldMs) {
                     shown = {};
+                    lastMarked = 0;  // back on the same street later: a new marker
                     streetLine[0] = crossLine[0] = 0;
                 }
             }
@@ -330,7 +335,7 @@ void scriptMain() {
 }  // namespace
 
 // ---- The switch in ViceMenu and Kerosene ----------------------------------------------------------------------------
-const MenuSwitch kMenuSwitch = {"io.github.darthpotato.streetnames", "Street Names", "0.7.2", "Waypoint street",
+const MenuSwitch kMenuSwitch = {"io.github.darthpotato.streetnames", "Street Names", "0.7.3", "Waypoint street",
                                 "On: also shows the street your waypoint is on."};
 bool menuSwitchGet() {
     static bool read = false;
@@ -340,9 +345,10 @@ bool menuSwitchGet() {
 void menuSwitchSet(bool on) {
     menuSwitchGet();
     g_waypoint = g_showWaypoint = on;
-    char ini[MAX_PATH];
-    snprintf(ini, sizeof ini, "%sStreetNames.ini", g_dir);
-    if (!WritePrivateProfileStringA("StreetNames", "waypoint", on ? "1" : "0", ini)) logf("couldn't save StreetNames.ini");
+    if (!files::iniWrite(kIni, kSection, L"waypoint", on ? L"1" : L"0")) {
+        logf("couldn't save StreetNames.ini (error %lu)", GetLastError());
+        showNotification("Street Names: couldn't save the setting (read-only folder?). It counts until you close the game.");
+    }
     logf("waypoint street: %s (menu)", on ? "on" : "off");
 }
 
@@ -350,15 +356,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
         g_module = module;
         // ViceHook loads a copy from %TEMP%, but GetModuleFileName gives the mods folder's path.
-        char path[MAX_PATH];
-        DWORD n = GetModuleFileNameA(module, path, MAX_PATH);
-        if (n && n < MAX_PATH) {
-            if (char* slash = strrchr(path, '\\')) {
-                *(slash + 1) = 0;
-                strncpy_s(g_dir, path, _TRUNCATE);
-                snprintf(g_logPath, sizeof g_logPath, "%sStreetNames.log", g_dir);
-            }
-        }
+        files::init(module);
         scriptRegister(module, scriptMain);
     } else if (reason == DLL_PROCESS_DETACH) {
         scriptUnregister(module);
