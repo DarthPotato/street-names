@@ -267,7 +267,11 @@ void scriptMain() {
                 bool seated = PED::IS_PED_SITTING_IN_ANY_VEHICLE(me) != 0;
                 if (seated && !wasSeated) showUntil = now + kShowMs;  // just got in
                 wasSeated = seated;
-                if (turn.update(mine.street, mine.crossing, now) && seated && g_onTurn) showUntil = now + kShowMs;
+                if (turn.update(mine.street, mine.crossing, now) && seated && g_onTurn) {
+                    showUntil = now + kShowMs;
+                    char b[32];
+                    logf("turned onto %s: shown", nameOf(mine.street, b, sizeof b));
+                }
                 // At a junction the game may give only the crossing: then that's the street.
                 Answer a = mine;
                 if (!a.street && a.crossing) a = {a.crossing, 0};
