@@ -56,6 +56,8 @@ street's name. Details: [gta6-mod-research](https://github.com/DarthPotato/gta6-
 
 ## Build
 
+Working on the code? Read [DEVELOPMENT.md](DEVELOPMENT.md) first.
+
 `build.bat` (MSVC 2022 Build Tools, x64) builds `build\StreetNames.asi` from `src\streetnames.cpp` against the
 ViceHook SDK in `sdk\`. The built-in table: `tools\make_table.py` (from `locationnamelookups.meta` and
 `vicerpf lang export`), then `tools\table_to_inc.py` writes `src\streets.inc`.

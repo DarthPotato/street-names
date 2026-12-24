@@ -17,7 +17,7 @@
 //    on the pause map shows the street's name.
 // 4. StreetNames.log, next to this .asi: each new street, and codes the table doesn't have.
 //
-// No settings, no keys. Remove StreetNames.asi from the mods folder to take it out (a plugin reload, Insert, or a
+// Settings: StreetNames.ini and the ViceMenu and Kerosene pages. Remove StreetNames.asi from the mods folder to take it out (a plugin reload, Insert, or a
 // restart removes its markers).
 #include "natives.h"
 
