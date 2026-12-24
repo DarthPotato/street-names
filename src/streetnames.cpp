@@ -1,9 +1,12 @@
-// Street Names 0.7.3: the street you're on, in the bottom right corner, GTA V style.
+// Street Names 0.8.0: the street you're on, in the bottom right corner, GTA V style.
 //
 // How the game names streets: PATHFIND::GET_STREET_NAME_AT_COORD gives a road's code (the joaat of its key in
 // common.rpf/data/levels/americas/locationnamelookups.meta, <RoadNames>), and that road's text key
-// (STREET_..._NAME) names it in the game's text. The plugin has the game's 409 roads built in as <code> <text key
-// hash> <name> (tools/make_table.py, then tools/table_to_inc.py); a StreetNames.txt next to the .asi overrides them.
+// (STREET_..._NAME) names it in the game's text. The plugin has the game's 409 roads and 66 waters built in as <code> <text key
+// hash> <name> (tools/make_table.py, then tools/table_to_inc.py); a StreetNames.txt next to the .asi overrides them. Some
+// codes have no name anywhere in the game: those count as no street, and are only logged.
+// Rivers, lakes, bays and the ocean have codes too, but the native never gives them: the plugin finds the water you're
+// swimming in or boating on from the outlines the game's own map has (waters.h). It then takes the street's place.
 //
 // 1. Four times a second: the street (and at a junction the crossing street) at the player's spot. As in GTA V it
 //    shows in the bottom right corner for a few seconds, then fades: when you get into a vehicle, and when the game
@@ -16,6 +19,7 @@
 //    entered each street (the newest 16), and one on the waypoint, named with the street's text key, so hovering it
 //    on the pause map shows the street's name.
 // 4. StreetNames.log, next to this .asi: each new street, and codes the table doesn't have.
+// 5. The font, its shadow and the spot on the screen are settings. Fonts: fonts.h.
 //
 // Settings: StreetNames.ini and the ViceMenu and Kerosene pages. Remove StreetNames.asi from the mods folder to take it out (a plugin reload, Insert, or a
 // restart removes its markers).
@@ -26,7 +30,9 @@
 #include <cstring>
 
 #include "files.h"
+#include "fonts.h"
 #include "menu_switch.h"
+#include "waters.h"
 
 namespace {
 
@@ -36,7 +42,17 @@ bool g_rawDpad = false;    // StreetNames.ini [StreetNames] trigger=dpad
 bool g_waypoint = false;   // StreetNames.ini [StreetNames] waypoint (1: also show the waypoint's street)
 bool g_showWaypoint = false;  // a menu just switched it on: show it
 bool g_onTurn = false;     // StreetNames.ini [StreetNames] on_turn (1: also show it when you turn onto another street)
-bool g_showStreet = false;    // a menu just switched it on: show the street
+bool g_showStreet = false;    // a menu just changed something: show the street
+int g_font = 0;            // StreetNames.ini [StreetNames] font: fonts::kChoices' index, or fonts::kCount: g_ownFont
+std::wstring g_ownFont;    // a font= that isn't one of those: a font file or any family in Windows
+bool g_fontChanged = true;  // make it in the loop
+int g_shadow = 1;          // StreetNames.ini [StreetNames] shadow: kShadows' index
+int g_x = 100, g_y = 100;  // StreetNames.ini [StreetNames] x and y: 0 left and top, 100 right and bottom
+int g_size = 100;          // StreetNames.ini [StreetNames] size: percent, kSmallest to kLargest
+constexpr int kSmallest = 50, kLargest = 200;
+DWORD g_placeChanged = 0;  // when a menu last moved or resized it: saved once it stays put, not at each step
+const char* const kShadows[] = {"Off", "Normal", "Strong"};
+constexpr int kShadowCount = 3;
 HMODULE g_module = nullptr;
 constexpr uint32_t kRevealHud = 0xCF8A4ECAu;  // joaat("INPUT_REVEAL_HUD")
 
@@ -47,6 +63,7 @@ constexpr DWORD kHoldMs = 4000;  // how long the last street stays shown when th
 constexpr DWORD kShowMs = 6000;  // how long the corner shows after getting in a vehicle or d-pad down
 constexpr DWORD kTurnMs = 1000;  // this long on another street before it counts as turned onto
 constexpr DWORD kFadeMs = 1000;  // its last second fades out
+constexpr DWORD kSaveMs = 1000;  // the place is saved this long after its last change
 constexpr WORD kDpadDown = 0x0002;  // XINPUT_GAMEPAD_DPAD_DOWN
 
 void logf(const char* fmt, ...) {
@@ -126,19 +143,23 @@ const Street* find(uint32_t code) {
     return nullptr;
 }
 
-// A name to show: the table's, or the code when the table lacks it (logged once).
-const char* nameOf(uint32_t code, char* buf, size_t cap) {
-    if (const Street* s = find(code)) return s->name;
+const char* nameOf(uint32_t code) {
+    const Street* s = find(code);
+    return s ? s->name : "";
+}
+
+// The code when it has a name, else 0: the game also has codes for roads and waters it never names (logged once each).
+uint32_t named(uint32_t code, const Vector3& at) {
+    if (!code || find(code)) return code;
     static uint32_t told[64];
     static int nTold = 0;
-    bool known = false;
-    for (int i = 0; i < nTold; ++i) known |= told[i] == code;
-    if (!known && nTold < 64) {
+    for (int i = 0; i < nTold; ++i)
+        if (told[i] == code) return 0;
+    if (nTold < 64) {
         told[nTold++] = code;
-        logf("code 0x%08X isn't in the table", code);
+        logf("code 0x%08X at %.1f, %.1f, %.1f has no name: not shown", code, at.x, at.y, at.z);
     }
-    snprintf(buf, cap, "street 0x%08X", code);
-    return buf;
+    return 0;
 }
 
 // ---- The game -------------------------------------------------------------------------------------------------
@@ -150,7 +171,26 @@ Answer streetAt(const Vector3& at) {
     // The game writes one cell into each; 32 bytes each leaves room if it writes more.
     alignas(16) uint64_t street[4] = {}, crossing[4] = {};
     PATHFIND::GET_STREET_NAME_AT_COORD(at, (Any)(uintptr_t)street, (Any)(uintptr_t)crossing);
-    return {(uint32_t)street[0], (uint32_t)crossing[0]};
+    return {named((uint32_t)street[0], at), named((uint32_t)crossing[0], at)};
+}
+
+// The named water the player is on, 0: none. Swimming or in a boat it goes before a road nearby (a bridge overhead, a quay);
+// wading, and in anything else that's in the water, only where there's NO ROAD.
+uint32_t waterOf(Ped me, bool seated, const Vector3& at, bool noRoad, DWORD now) {
+    static DWORD wetUntil = 0;  // a boat is out of the water for a moment on each wave
+    Entity what = me;
+    bool boat = false;
+    if (seated) {
+        what = PED::GET_VEHICLE_PED_IS_USING(me, FALSE);
+        // GET_ENTITY_MODEL and IS_THIS_MODEL_A_BOAT with the game's whole 64-bit model key: natives.h cuts it to 32.
+        boat = what.valid() && vh::invoke<BOOL>(0xA48BC4EA86630383ull, vh::invoke<uint64_t>(0x6DEF2C9A2589560Cull, what));
+    }
+    if (!what.valid()) return 0;
+    if (ENTITY::IS_ENTITY_IN_WATER(what)) wetUntil = now + kHoldMs;
+    else if (!boat || (int)(wetUntil - now) <= 0) return 0;
+    if (!noRoad && !boat && (seated || !PED::IS_PED_SWIMMING(me))) return 0;
+    const uint32_t code = waters::at(at.x, at.y);
+    return find(code) ? code : 0;
 }
 
 int g_markers[kMaxMarkers] = {};
@@ -160,7 +200,7 @@ int g_waypointMarker = 0;
 int namedMarker(const Vector3& at, uint32_t style, uint32_t code) {
     int id = mapMarkerAdd(at, style);
     const Street* s = find(code);
-    if (id && s) mapMarkerName(id, s->label);
+    if (id && s && s->label) mapMarkerName(id, s->label);
     return id;
 }
 
@@ -172,13 +212,80 @@ void dropMarker(const Vector3& at, uint32_t code) {
 }
 
 // ---- Drawing --------------------------------------------------------------------------------------------------
-// alpha 0..1 scales the colour's own alpha (and the shadow's).
-void drawShadowed(const char* text, float y, float size, uint32_t rgba, float alpha) {
-    const float x = 0.985f;
-    uint32_t a = (uint32_t)((rgba & 0xFF) * alpha), sa = (uint32_t)(0xB0 * alpha);
-    if (!a) return;
-    drawText(text, x + size * 0.06f, y + size * 0.07f, size, sa, 2);
-    drawText(text, x, y, size, (rgba & 0xFFFFFF00u) | a, 2);
+fonts::Face g_face;
+constexpr float kLeft = 0.015f, kRight = 0.985f;  // the text stays between these
+constexpr float kTop = 0.055f, kBottom = 0.885f;  // the street's line, highest and lowest
+constexpr float kStreetSize = 0.030f;
+
+// The font the settings ask for. A font that can't be had is said, and Plain drawn.
+void makeFont() {
+    const bool own = g_font >= fonts::kCount;
+    const fonts::Choice& c = fonts::kChoices[own ? fonts::kPlain : g_font];
+    const std::wstring name = own ? g_ownFont : g_font == fonts::kViceCity ? fonts::bundled(g_module) : g_font == fonts::kSignPainter ? fonts::signPainter() : c.family ? c.family : L"";
+    const std::string shown = own ? fonts::utf8(g_ownFont) : c.name;
+    const bool made = fonts::make(name, c, &g_face);
+    if (g_font == fonts::kViceCity && !made) logf("the font that comes with the mod %s: Plain instead", name.empty() ? "couldn't be written next to StreetNames.asi" : "needs ViceHook 0.15 or newer");
+    if (made || g_font == fonts::kViceCity || g_font == fonts::kPlain) {
+        logf("font: %s%s%s (x%.2f)", shown.c_str(), g_font == fonts::kSignPainter ? ", from " : "",
+             g_font == fonts::kSignPainter ? fonts::utf8(name).c_str() : "", g_face.scale);
+        return;
+    }
+    DWRITE_FONT_METRICS m;
+    std::string why;
+    if (g_font == fonts::kSignPainter && name.empty()) why = "Street Names: SignPainter isn't on this PC. Put its font file next to StreetNames.asi and choose it again.";
+    else if (!fonts::api().createFont && (fonts::isFile(name) || fonts::installed(name.c_str(), 400, &m))) why = "Street Names: the font " + shown + " needs ViceHook 0.15 or newer.";
+    else why = "Street Names: the font " + shown + " isn't on this PC or can't be read.";
+    logf("%s", why.c_str());
+    showNotification(why.c_str());
+}
+
+// How wide it's drawn, in 0..1 of the window. Kept for a second (the window can change its size). SLOT: which line.
+float widthOf(int slot, const char* text, float size) {
+    static struct { char text[112]; int font; float size, width; DWORD at; } kept[3] = {};
+    auto& k = kept[slot];
+    const DWORD now = GetTickCount();
+    if (k.width <= 0 || k.font != g_face.id || k.size != size || now - k.at > 1000 || strcmp(k.text, text)) {
+        strncpy_s(k.text, text, _TRUNCATE);
+        k.font = g_face.id;
+        k.size = size;
+        k.at = now;
+        k.width = g_face.id && fonts::api().getTextWidthFont ? fonts::api().getTextWidthFont(text, size, g_face.id) : getTextWidth(text, size);
+    }
+    return k.width;
+}
+
+void drawOnce(const char* text, float x, float y, float size, uint32_t rgba, int align) {
+    if (g_face.id) fonts::api().drawTextFont(text, x, y, size, rgba, align, g_face.id);
+    else drawText(text, x, y, size, rgba, align);
+}
+
+// TOP and SIZE are for Plain in the bottom right corner; the settings move and scale from there. alpha 0..1
+// scales the colour's own alpha (and the shadow's).
+void drawShadowed(int slot, const char* text, float top, float size, uint32_t rgba, float alpha) {
+    const uint32_t a = (uint32_t)((rgba & 0xFF) * alpha);
+    if (!a || !text[0]) return;
+    std::string wider;
+    if (g_face.tight && slot != 1) text = (wider = text).insert(2, 1, ' ').c_str();  // "at ..." and "to ..."
+    const float k = g_size / 100.0f, over = k > 1 ? k - 1 : 0;  // larger text gets more room at both ends of the screen
+    const float z = size * g_face.scale * k;
+    const float street = kBottom + fonts::Face().rise * kStreetSize;  // the street's baseline: the others keep their distance from it
+    const float base = street + (top + fonts::Face().rise * size - street) * g_face.larger * k - 0.0252f * over;
+    const float y = base - g_face.rise * z - (kBottom - kTop - 0.075f * over) * (100 - g_y) / 100.0f;
+    float x = kRight;
+    int align = 2;
+    if (g_x < 100) {  // in between, the space left over is split, so a long name never leaves the screen
+        const float room = kRight - kLeft - widthOf(slot, text, z);
+        x = kLeft + (room > 0 ? room * g_x / 100.0f : 0);
+        align = 0;
+    }
+    const float d = size * k;  // the same for every font, however much it's scaled
+    const auto dark = [&](float dx, float dy, uint32_t strength) { drawOnce(text, x + d * dx, y + d * dy, z, (uint32_t)(strength * alpha), align); };
+    if (g_shadow == 2) {  // an outline (x is in widths: 9/16 of a height), and the shadow further out
+        dark(0.075f, 0.13f, 0x90);
+        for (int i = 0; i < 4; ++i) dark(i & 1 ? 0.028f : -0.028f, i & 2 ? 0.05f : -0.05f, 0xD0);
+    }
+    if (g_shadow) dark(0.06f, 0.07f, 0xB0);
+    drawOnce(text, x, y, z, (rgba & 0xFFFFFF00u) | a, align);
 }
 
 // The player has the phone out (on foot or in a vehicle).
@@ -210,11 +317,51 @@ struct Turn {
     }
 };
 
-void readSwitches() {
-    g_waypoint = _wtoi(files::iniText(kIni, kSection, L"waypoint", L"0").c_str()) != 0;
-    g_onTurn = _wtoi(files::iniText(kIni, kSection, L"on_turn", L"0").c_str()) != 0;
-    WIN32_FILE_ATTRIBUTE_DATA there;  // a file from an older version: add the new line, so it can be found there
-    if (files::info(kIni, &there) && files::iniText(kIni, kSection, L"on_turn", L"").empty()) files::iniWrite(kIni, kSection, L"on_turn", L"0");
+const char* const* fontNames(int* count) {  // for the menus: the choices, and the player's own when font= has one
+    static const char* names[fonts::kCount + 1];
+    static std::string own;
+    for (int i = 0; i < fonts::kCount; ++i) names[i] = fonts::kChoices[i].name;
+    if (own.empty()) own = fonts::utf8(g_ownFont);
+    names[fonts::kCount] = own.c_str();
+    *count = fonts::kCount + !own.empty();
+    return names;
+}
+
+int percent(const wchar_t* key, int least, int most) {
+    const int v = _wtoi(files::iniText(kIni, kSection, key, L"100").c_str());
+    return v < least ? least : v > most ? most : v;
+}
+
+void readSettings() {  // once: Kerosene can ask before the script starts
+    static bool read = false;
+    if (read) return;
+    read = true;
+    const auto text = [](const wchar_t* key, const wchar_t* otherwise) { return files::iniText(kIni, kSection, key, otherwise); };
+    g_waypoint = _wtoi(text(L"waypoint", L"0").c_str()) != 0;
+    g_onTurn = _wtoi(text(L"on_turn", L"0").c_str()) != 0;
+    g_x = percent(L"x", 0, 100);
+    g_y = percent(L"y", 0, 100);
+    g_size = percent(L"size", kSmallest, kLargest);
+    const std::string shadow = fonts::utf8(text(L"shadow", L"normal"));
+    for (int i = 0; i < kShadowCount; ++i)
+        if (!_stricmp(shadow.c_str(), kShadows[i])) g_shadow = i;
+    const std::wstring font = text(L"font", L"default");
+    g_font = font.empty() || !_wcsicmp(font.c_str(), L"default") ? fonts::kViceCity : fonts::kCount;
+    for (int i = 0; i < fonts::kCount; ++i)
+        if (!_stricmp(fonts::utf8(font).c_str(), fonts::kChoices[i].name)) g_font = i;
+    if (g_font == fonts::kCount) g_ownFont = font;
+    WIN32_FILE_ATTRIBUTE_DATA there;  // a file from an older version: add the new lines, so they can be found there
+    if (!files::info(kIni, &there)) return;
+    const wchar_t* const added[][2] = {{L"on_turn", L"0"}, {L"font", L"Vice City"}, {L"size", L"100"}, {L"shadow", L"normal"}, {L"x", L"100"}, {L"y", L"100"}};
+    for (const auto& line : added)
+        if (text(line[0], L"").empty()) files::iniWrite(kIni, kSection, line[0], line[1]);
+}
+
+void save(const wchar_t* key, const wchar_t* value) {
+    if (!files::iniWrite(kIni, kSection, key, value)) {
+        logf("couldn't save StreetNames.ini (error %lu)", GetLastError());
+        showNotification("Street Names: couldn't save the setting (read-only folder?). It counts until you close the game.");
+    }
 }
 
 void scriptMain() {
@@ -231,23 +378,34 @@ void scriptMain() {
                   "; map_dots: 1 = a named marker on the map where you entered each street\n"
                   "map_dots=0\n"
                   "; trigger: game = shows with the game's HUD. dpad = shows on d-pad down\n"
-                  "trigger=game\n", f);
+                  "trigger=game\n"
+                  "; font: Vice City (the default), Plain, SignPainter (needs its font file next to StreetNames.asi), Segoe Script,\n"
+                  "; Segoe Print, Ink Free, Gabriola, Comic Sans, Franklin Gothic, Bahnschrift, Impact or Georgia (also in ViceMenu and Kerosene).\n"
+                  "; Or any other font in Windows by its name, or a font file next to StreetNames.asi (MyFont.ttf)\n"
+                  "font=Vice City\n"
+                  "; size: 50 to 200, in percent (also in ViceMenu and Kerosene)\n"
+                  "size=100\n"
+                  "; shadow: off, normal or strong (also in ViceMenu and Kerosene)\n"
+                  "shadow=normal\n"
+                  "; x and y: where it is on the screen, 0 to 100. x: 0 = left, 100 = right. y: 0 = top, 100 = bottom\n"
+                  "x=100\n"
+                  "y=100\n", f);
             fclose(f);
         }
     }
     g_mapDots = _wtoi(files::iniText(kIni, kSection, L"map_dots", L"0").c_str()) != 0;
     g_rawDpad = _wcsicmp(files::iniText(kIni, kSection, L"trigger", L"game").c_str(), L"dpad") == 0;
-    readSwitches();
-    logf("0.7.3 loaded (ViceHook %06X, game %u): %d streets (%d from StreetNames.txt)", getHookVersion(), getGameVersion(), n, g_fromFile);
+    readSettings();
+    logf("0.8.0 loaded (ViceHook %06X, game %u): %d names (%d from StreetNames.txt)", getHookVersion(), getGameVersion(), n, g_fromFile);
     if (!nativeExists(kStreetNative)) {
         logf("this game has no GET_STREET_NAME_AT_COORD: nothing to do");
         showNotification("Street Names: the street native isn't in this game");
         for (;;) WAIT(1000);
     }
-    showNotification(g_rawDpad ? "Street Names 0.7.3: on (shows on d-pad down)" : "Street Names 0.7.3: on (shows with the game's HUD)");
+    showNotification(g_rawDpad ? "Street Names 0.8.0: on (shows on d-pad down)" : "Street Names 0.8.0: on (shows with the game's HUD)");
     logf("map dots: %s; trigger: %s (StreetNames.ini)", g_mapDots ? "on" : "off", g_rawDpad ? "raw d-pad" : "the game's reveal-HUD action");
 
-    logf("ViceMenu page: %s", menuSwitchAdd(g_module) ? "added" : "this ViceHook has no menu pages");
+    logf("ViceMenu page: %s", menuAdd(g_module) ? "added" : "this ViceHook has no menu pages");
     Answer mine, shown;
     DWORD lastQuery = 0, lastSeen = 0;
     bool lastHaveWay = false;
@@ -255,6 +413,7 @@ void scriptMain() {
     uint32_t lastMarked = 0, wayStreet = 0;
     Turn turn;
     char streetLine[96] = "", crossLine[112] = "", wayLine[112] = "";
+    bool sample = false;  // a setting changed where there's no street: something to look at
     DWORD showUntil = 0, wayUntil = 0;
     bool wasSeated = false, wasDown = false, wasPhone = false, wayWaits = false;
 
@@ -267,25 +426,23 @@ void scriptMain() {
                 Vector3 at = ENTITY::GET_ENTITY_COORDS(me, TRUE);
                 mine = streetAt(at);
                 bool seated = PED::IS_PED_SITTING_IN_ANY_VEHICLE(me) != 0;
+                if (const uint32_t water = waterOf(me, seated, at, !mine.street && !mine.crossing, now)) mine = {water, 0};
                 if (seated && !wasSeated) showUntil = now + kShowMs;  // just got in
                 wasSeated = seated;
                 if (turn.update(mine.street, mine.crossing, now) && seated && g_onTurn) {
                     showUntil = now + kShowMs;
-                    char b[32];
-                    logf("turned onto %s: shown", nameOf(mine.street, b, sizeof b));
+                    logf("turned onto %s: shown", nameOf(mine.street));
                 }
                 // At a junction the game may give only the crossing: then that's the street.
                 Answer a = mine;
                 if (!a.street && a.crossing) a = {a.crossing, 0};
                 if (a.street) {
                     if (a.street != shown.street || a.crossing != shown.crossing) {
-                        char b1[32], b2[32];
                         if (a.street != shown.street)
-                            logf("on %s (0x%08X) at %.1f, %.1f, %.1f", nameOf(a.street, b1, sizeof b1), a.street, at.x,
-                                 at.y, at.z);
-                        snprintf(streetLine, sizeof streetLine, "%s", nameOf(a.street, b1, sizeof b1));
+                            logf("on %s (0x%08X) at %.1f, %.1f, %.1f", nameOf(a.street), a.street, at.x, at.y, at.z);
+                        snprintf(streetLine, sizeof streetLine, "%s", nameOf(a.street));
                         if (a.crossing)
-                            snprintf(crossLine, sizeof crossLine, "at %s", nameOf(a.crossing, b2, sizeof b2));
+                            snprintf(crossLine, sizeof crossLine, "at %s", nameOf(a.crossing));
                         else
                             crossLine[0] = 0;
                         shown = a;
@@ -307,9 +464,8 @@ void scriptMain() {
                 if (!lastHaveWay || w.x != lastWayAt.x || w.y != lastWayAt.y) {
                     Answer wa = streetAt(w);
                     wayStreet = wa.street ? wa.street : wa.crossing;
-                    char b[32];
                     if (wayStreet)
-                        snprintf(wayLine, sizeof wayLine, "to %s", nameOf(wayStreet, b, sizeof b));
+                        snprintf(wayLine, sizeof wayLine, "to %s", nameOf(wayStreet));
                     else
                         wayLine[0] = 0;  // not on a street: nothing to show
                     logf("waypoint: %s (0x%08X / 0x%08X) at %.1f, %.1f, %.1f", wayLine[0] ? wayLine + 3 : "no street",
@@ -336,6 +492,14 @@ void scriptMain() {
             static int told = 0;
             if (told < 5) { ++told; logf("the game's reveal-HUD action fired: showing the street"); }
         }
+        if (g_fontChanged) { g_fontChanged = false; makeFont(); }
+        if (g_placeChanged && now - g_placeChanged >= kSaveMs) {
+            g_placeChanged = 0;
+            save(L"x", std::to_wstring(g_x).c_str());
+            save(L"y", std::to_wstring(g_y).c_str());
+            save(L"size", std::to_wstring(g_size).c_str());
+            logf("place: %d, %d, size %d (menu)", g_x, g_y, g_size);
+        }
         // The phone sits in the same corner: nothing is drawn while it's out. A waypoint set on it shows afterwards.
         const bool phone = phoneOut();
         if (phone != wasPhone) {
@@ -350,15 +514,17 @@ void scriptMain() {
             continue;
         }
         if (g_showWaypoint) { g_showWaypoint = false; showUntil = wayUntil = now + kShowMs; }
-        if (g_showStreet) { g_showStreet = false; showUntil = now + kShowMs; }
+        if (g_showStreet) { g_showStreet = false; showUntil = now + kShowMs; sample = true; }
         if (wayWaits) { wayWaits = false; wayUntil = now + kShowMs; }
         float a = shownAlpha(showUntil, now);
         float aw = a > shownAlpha(wayUntil, now) ? a : shownAlpha(wayUntil, now);
-        float y = 0.885f;
-        if (g_waypoint && wayLine[0] && aw > 0) drawShadowed(wayLine, y - 0.032f, 0.020f, 0xFFFFFFFFu, aw);
+        const float y = kBottom;
+        if (g_waypoint && aw > 0) drawShadowed(0, wayLine, y - 0.032f, 0.020f, 0xFFFFFFFFu, aw);
         if (a > 0) {
-            if (streetLine[0]) drawShadowed(streetLine, y, 0.030f, 0xFFFFFFFFu, a);
-            if (crossLine[0]) drawShadowed(crossLine, y + 0.036f, 0.020f, 0xE0E0E0FFu, a);
+            drawShadowed(1, sample && !streetLine[0] ? "Street Names" : streetLine, y, kStreetSize, 0xFFFFFFFFu, a);
+            drawShadowed(2, crossLine, y + 0.036f, 0.020f, 0xE0E0E0FFu, a);
+        } else {
+            sample = false;
         }
         WAIT(0);
     }
@@ -366,37 +532,64 @@ void scriptMain() {
 
 }  // namespace
 
-// ---- The switches in ViceMenu and Kerosene --------------------------------------------------------------------------
+// ---- The settings in ViceMenu and Kerosene ------------------------------------------------------------------------
 namespace {
-void readOnce() {  // Kerosene can ask before the script starts
-    static bool read = false;
-    if (!read) { read = true; readSwitches(); }
+void saved(const char* name, const wchar_t* key, const std::string& value) {
+    save(key, std::wstring(value.begin(), value.end()).c_str());
+    logf("%s: %s (menu)", name, value.c_str());
 }
-void saveSwitch(const wchar_t* key, const char* name, bool on) {
-    if (!files::iniWrite(kIni, kSection, key, on ? L"1" : L"0")) {
-        logf("couldn't save StreetNames.ini (error %lu)", GetLastError());
-        showNotification("Street Names: couldn't save the setting (read-only folder?). It counts until you close the game.");
-    }
-    logf("%s: %s (menu)", name, on ? "on" : "off");
+int waypointGet() { readSettings(); return g_waypoint; }
+void waypointSet(int on) { g_waypoint = g_showWaypoint = on != 0; saved("waypoint street", L"waypoint", on ? "1" : "0"); }
+int onTurnGet() { readSettings(); return g_onTurn; }
+void onTurnSet(int on) { g_onTurn = on != 0; if (on) g_showStreet = true; saved("show on a new street", L"on_turn", on ? "1" : "0"); }
+int fontGet() { readSettings(); return g_font; }
+void fontSet(int i) {
+    if (i < 0 || i > fonts::kCount || (i == fonts::kCount && g_ownFont.empty())) return;
+    g_font = i;
+    g_fontChanged = g_showStreet = true;
+    if (i < fonts::kCount) saved("font", L"font", fonts::kChoices[i].name);
+    else save(L"font", g_ownFont.c_str());
 }
-bool waypointGet() { readOnce(); return g_waypoint; }
-void waypointSet(bool on) { readOnce(); g_waypoint = g_showWaypoint = on; saveSwitch(L"waypoint", "waypoint street", on); }
-bool onTurnGet() { readOnce(); return g_onTurn; }
-void onTurnSet(bool on) { readOnce(); g_onTurn = g_showStreet = on; saveSwitch(L"on_turn", "show on a new street", on); }
+int shadowGet() { readSettings(); return g_shadow; }
+void shadowSet(int i) {
+    if (i < 0 || i >= kShadowCount) return;
+    g_shadow = i;
+    g_showStreet = true;
+    saved("shadow", L"shadow", kShadows[i]);
+}
+const char* const* shadowNames(int* count) { *count = kShadowCount; return kShadows; }
+void move(int* to, int v, int least = 0, int most = 100) {
+    *to = v < least ? least : v > most ? most : v;
+    g_showStreet = true;
+    g_placeChanged = GetTickCount() | 1;
+}
+int xGet() { readSettings(); return g_x; }
+void xSet(int v) { move(&g_x, v); }
+int yGet() { readSettings(); return g_y; }
+void ySet(int v) { move(&g_y, v); }
+int sizeGet() { readSettings(); return g_size; }
+void sizeSet(int v) { move(&g_size, v, kSmallest, kLargest); }
 }  // namespace
 
-const MenuMod kMenuMod = {"io.github.darthpotato.streetnames", "Street Names", "0.7.3"};
-const MenuSwitch kMenuSwitches[] = {
-    {"Waypoint street", "On: also shows the street your waypoint is on.", waypointGet, waypointSet},
-    {"Show on a new street", "On: also shows the name when you turn onto another street in a vehicle.", onTurnGet, onTurnSet},
+const MenuMod kMenuMod = {"io.github.darthpotato.streetnames", "Street Names", "0.8.0"};
+const MenuItem kMenuItems[] = {
+    {MenuItem::Switch, "Waypoint street", "On: also shows the street your waypoint is on.", waypointGet, waypointSet},
+    {MenuItem::Switch, "Show on a new street", "On: also shows the name when you turn onto another street in a vehicle.", onTurnGet, onTurnSet},
+    {MenuItem::Choice, "Font", "SignPainter needs its font file next to StreetNames.asi. Plain: as before 0.8.0.", fontGet, fontSet, fontNames},
+    {MenuItem::Number, "Size", "In percent. 100: the normal size.", sizeGet, sizeSet, nullptr, kSmallest, kLargest, 5},
+    {MenuItem::Choice, "Shadow", "Strong: with an outline, easier to read on a bright sky.", shadowGet, shadowSet, shadowNames},
+    {MenuItem::Number, "Left - right", "0: the left edge of the screen. 100: the right edge.", xGet, xSet, nullptr, 0, 100, 1},
+    {MenuItem::Number, "Up - down", "0: the top of the screen. 100: the bottom.", yGet, ySet, nullptr, 0, 100, 1},
 };
-const int kMenuSwitchCount = (int)(sizeof kMenuSwitches / sizeof *kMenuSwitches);
+const int kMenuItemCount = (int)(sizeof kMenuItems / sizeof *kMenuItems);
+static_assert(sizeof kMenuItems / sizeof *kMenuItems <= kMaxMenuItems, "menu_switch.h keeps this many");
 
 BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
         g_module = module;
         // ViceHook loads a copy from %TEMP%, but GetModuleFileName gives the mods folder's path.
         files::init(module);
+        unloadHandlerRegister(module, menuLeave);
         scriptRegister(module, scriptMain);
     } else if (reason == DLL_PROCESS_DETACH) {
         scriptUnregister(module);

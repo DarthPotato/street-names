@@ -35,9 +35,9 @@ inline bool info(const wchar_t* name, WIN32_FILE_ATTRIBUTE_DATA* a) {
     return !g_dir.empty() && GetFileAttributesExW(path(name).c_str(), GetFileExInfoStandard, a);
 }
 inline std::wstring iniText(const wchar_t* name, const wchar_t* section, const wchar_t* key, const wchar_t* otherwise) {
-    wchar_t v[64] = L"";
+    wchar_t v[260] = L"";
     if (g_dir.empty()) return otherwise;
-    GetPrivateProfileStringW(section, key, otherwise, v, 64, path(name).c_str());
+    GetPrivateProfileStringW(section, key, otherwise, v, 260, path(name).c_str());
     return v;
 }
 inline bool iniWrite(const wchar_t* name, const wchar_t* section, const wchar_t* key, const wchar_t* value) {

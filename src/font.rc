@@ -1,0 +1,3 @@
+// The font the plugin comes with, and its licence (fonts.h, bundled()).
+1 RCDATA "..\\third_party\\Yellowtail-Regular.ttf"
+2 RCDATA "..\\third_party\\Yellowtail-LICENSE.txt"

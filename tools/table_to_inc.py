@@ -16,7 +16,7 @@ for line in open(sys.argv[1], encoding='utf-8'):
     if run or not pieces: pieces.append('"%s"' % run)
     rows.append('    {0x%s, 0x%s, %s},' % (p[0], p[1], ' '.join(pieces)))
 with open(sys.argv[2], 'w', encoding='utf-8', newline='\n') as f:
-    f.write('// Made by tools/table_to_inc.py from StreetNames.txt (tools/make_table.py): GTA VI 1.0.2.1\'s roads,\n')
-    f.write('// from locationnamelookups.meta and the game\'s English text. %d roads.\n' % len(rows))
+    f.write('// Made by tools/table_to_inc.py from StreetNames.txt (tools/make_table.py): GTA VI 1.0.2.1\'s roads and waters,\n')
+    f.write('// from locationnamelookups.meta and the game\'s English text. %d names.\n' % len(rows))
     f.write('\n'.join(rows) + '\n')
-print(len(rows), 'roads ->', sys.argv[2])
+print(len(rows), 'names ->', sys.argv[2])

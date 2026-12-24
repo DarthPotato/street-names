@@ -1,22 +1,27 @@
 # Developing Street Names
 
 A ViceHook plugin that shows the street you're on in the bottom right corner, GTA V style, with the crossing street at junctions.
-It asks the game for a street code and looks the name up in a table built into the plugin.
+It asks the game for a street code and looks the name up in a table built into the plugin. On the water it shows the river, lake or bay.
 
 What players see (settings, install) is in [README.md](README.md). This file is for whoever changes the code.
-State described: 0.7.3, for game 1.0.2.1. "Unverified" marks what nobody has checked.
+State described: 0.8.0, for game 1.0.2.1. "Unverified" marks what nobody has checked.
 
 ## Source files
 
 | File | What it does |
 | --- | --- |
 | `src/streetnames.cpp` | Everything: table, street lookup, when to show, drawing, map markers, settings, log |
-| `src/streets.inc` | Generated: the game's 409 roads as `{code, text key hash, "name"}`, English |
-| `src/menu_switch.h` | On/off switches in ViceMenu and Kerosene. The same helper is used in the Fair Profile mod |
+| `src/fonts.h` | The fonts to choose from: finding one, making it with ViceHook, its size and baseline |
+| `src/waters.h`, `src/waters.inc` | The water at a spot. The `.inc` is generated: 66 outlines, 1233 points, about 5 KB |
+| `src/font.rc`, `third_party/` | The font that comes with the plugin, Yellowtail (Apache 2.0) |
+| `src/streets.inc` | Generated: the game's 409 roads and 66 waters as `{code, text key hash, "name"}`, English |
+| `src/menu_switch.h` | Switches, choices and numbers in ViceMenu and Kerosene. The Fair Profile mod has an older one with switches only |
 | `src/files.h` | The plugin's files next to the `.asi`, with wide paths |
 | `tools/make_table.py` | Makes a `StreetNames.txt` from the game's files (any language) |
 | `tools/table_to_inc.py` | Turns that into `src/streets.inc` |
+| `tools/make_waters.py` | Makes `src/waters.inc` from the game's map layer of waters |
 | `StreetNames.ini` | An example with comments. The plugin writes its own, slightly different one: see `scriptMain` |
+| `tests/` | Offline tests: a stand-in `ViceHook.dll` and a runner for the built plugin |
 | `sdk/` | ViceHook SDK and Kerosene's addon header, with their licences |
 
 There are no hooks, no fixed addresses and no memory writes. It only uses natives and ViceHook's functions.
@@ -32,7 +37,23 @@ There are no hooks, no fixed addresses and no memory writes. It only uses native
 3. That road's `<Name>` is a text key such as `STREET_SHOREDRIVE_NAME`. Its joaat finds the name in the game's text.
 
 We know no native that turns a text key into text, so the names are built in. The text key hash is kept as well, because map markers are
-named with it. A code that isn't in the table shows as `street 0x........` and is logged once.
+named with it.
+
+**Water.** The native never gives a water (2026-12-24, 5 spots in open water: no code; 4 in water near a road: the road). The same `.meta` has
+`<RiverNames>`, 66 rivers, lakes, bays and the ocean, and the outlines are in a layer of the game's map:
+`levels.rpf/levels/americas/gameshapes/americascommon.rpf/americascommon/map_regions_97_water/all.zmt`, 66 shapes whose `_0x9FEAE987` is the joaat of the same
+key. `waterOf` decides whether the player is on the water, `waters::at` which one it is (the smallest shape around the spot).
+
+- The shapes are rough and reach onto land: the save's first street lies in "Vice City River". So never ask for a player who isn't in or on the water.
+- Swimming or in a boat, the water goes before a road (a bridge overhead). Wading, or in a car in the water, the road does.
+- Two shapes don't lead to a name: the bay around Catalan Key and the one beside Peregrine Pass. `<RiverNames>` has a Catalan Bay and a Peregrine Bay
+  without a shape, so those are theirs (`SAME_AS` in `make_waters.py`). `REGION_LAKETALLOKO_NAME` has no text; the game's other texts call it
+  Lake Tallaloko (`OWN_TEXTS` in `make_table.py`).
+- A model key is 64 bits. `natives.h` cuts it to 32, and `IS_THIS_MODEL_A_BOAT` then never says yes: call it with `vh::invoke<uint64_t>`.
+
+**Codes without a name.** The game also gives codes that are in neither list, on land and on water. Up to 0.7.3 they showed as
+`street 0x........`. `named` now turns them into 0, "no street", where they come in (`streetAt`), so nothing after it has to know about them. Each is
+logged once with its spot. A line in `StreetNames.txt` can still name one.
 
 ### The loop (`scriptMain`)
 
@@ -50,7 +71,7 @@ The corner shows for 6 seconds and fades in the last one. What makes it show:
   because menus and the phone take that button for themselves, and because keyboard players get it too
 - `trigger=dpad`: the raw d-pad instead, through `getPadState`
 - `on_turn=1`: turning onto another street in a vehicle
-- switching one of the two switches on in a menu, so the player sees what it does
+- changing a setting in a menu, so the player sees what it does. Off the road the words "Street Names" stand in
 
 **`Turn`** decides when a street counts as new. At a junction the game can name the other street for a moment, or for as long as you wait
 there, and the old street is then the crossing. So a turn counts only when the old street is neither, for one second.
@@ -61,16 +82,32 @@ second argument. A waypoint set on the phone shows when the phone is put away.
 **Map dots** (`map_dots=1`): one marker where you entered each street, the newest 16, and one on the waypoint. They are ViceHook
 markers, named with the text key hash. A plugin reload removes them.
 
-### The switches (`menu_switch.h`)
+### Font, shadow and place
+
+- **`fonts.h`** makes the font with ViceHook's `createFont` (0.15), which takes a family in Windows or a font file. Everything is looked up with
+  `GetProcAddress`. ViceHook 0.11 to 0.14 only has the built-in ones (`builtIn`), 0.10 none. What can't be had draws as Plain (`drawText`, ViceHook's own font), and the player is told why.
+- **Size and baseline.** ViceHook draws a text from the top of its line, and fonts differ in how far down their letters start and how large they
+  are. `make` reads the font's own measures with DirectWrite: the baseline is `ascent + lineGap` below the top (without the gap Gabriola and
+  Bahnschrift sit wrong), and the size is scaled until capitals and small letters are as high as Segoe UI's. `larger` is a hand-set extra for narrow fonts.
+- **Vice City** is Yellowtail, a resource in the `.asi`. ViceHook makes fonts from files only, so `bundled()` writes it next to the plugin as
+  `StreetNames.ttf` when it's chosen and not there. `font=default` means this one.
+- **SignPainter** is a commercial font (House Industries). Don't put it in the repo or the zip. `signPainter()` looks for the player's own: `signpainter*`
+  next to the plugin, then installed. It looks again each time it's chosen.
+- **`font=`** that isn't one of the choices is taken as a family or a file, and becomes one more choice in the menus.
+- **Place.** `x` and `y` are 0 to 100. 100, 100 is the corner it always had. In between, the space left over beside the text is split, so a
+  long name can't leave the screen. Saved one second after the last step, not at each one.
+- With `Plain`, `Normal`, size 100 and 100, 100 the drawing calls are the same as in 0.7.3. The offline tests check that.
+
+### The menus (`menu_switch.h`)
 
 - **ViceMenu > Plugins:** `menuPageAdd`, `menuItemAdd` and `menuItemSet` (ViceHook 0.12), looked up with `GetProcAddress`. On an older ViceHook the
   page is missing and the rest works. The log says which.
 - **Kerosene > Addons:** Kerosene finds the plugin by the three `kerosene_addon_*` exports at the end of the header. It can ask for
-  the values before our script has started, so `readOnce` reads the settings on the first question.
-- A switch changed in one menu is changed in the other. Kerosene's items are only changed from its own tick, on its own fiber
+  the values before our script has started, so `readSettings` reads them on the first question.
+- A setting changed in one menu is changed in the other. Kerosene's items are only changed from its own tick, on its own fiber
   (`g_keroWant`).
-- To use the header in another plugin: define `kMenuMod`, `kMenuSwitches` and `kMenuSwitchCount` (at most 4), call `menuSwitchAdd` once from
-  the script, and `menuSwitchSync` after changing a setting some other way.
+- To use the header in another plugin: define `kMenuMod`, `kMenuItems` and `kMenuItemCount` (at most 8), call `menuAdd` once from
+  the script, and `menuSync` after changing a setting some other way.
 
 ## Build
 
@@ -81,34 +118,41 @@ A new table (another game version or language), with [vicerpf](https://github.co
 
 1. `vicerpf cat <game>\common.rpf/data/levels/americas/locationnamelookups.meta`, saved to a file
 2. `vicerpf lang export <game> american -o american.po`
-3. `python tools/make_table.py locationnamelookups.meta american.po StreetNames.txt`. For 1.0.2.1 all 409 roads have a text.
+3. `python tools/make_table.py locationnamelookups.meta american.po StreetNames.txt`. For 1.0.2.1 it writes 475 names: 409 roads and 66 waters.
 4. `python tools/table_to_inc.py StreetNames.txt src/streets.inc`
+5. `vicerpf convert <game>\levels.rpf/levels/americas/gameshapes/americascommon.rpf/americascommon/map_regions_97_water/all.zmt`, then
+   `python tools/make_waters.py all.zmt.xml StreetNames.txt src/waters.inc`. For 1.0.2.1: 66 waters, none without a name.
 
 Don't commit the `.meta`, `.po` or other game files.
 
 ## Tests
 
-There are no offline tests. `Turn` and `loadTable` don't need the game and would be the first things to test.
+**Offline:** `tests\test.bat [a SignPainter font file, or -] [a picture to make] [its background]`, after `build.bat`. It loads the built
+`.asi` into a stand-in `ViceHook.dll` that answers the natives, runs it on a clock of its own and checks what it draws, saves and says: once as a new
+ViceHook, once as one without `createFont`. The picture shows every font with both shadows.
 
 In the game, on a copy of a save, before a release:
 
-1. `StreetNames.log` names the right version, 409 streets, and whether the ViceMenu page was added.
+1. `StreetNames.log` names the right version, 475 names, and whether the ViceMenu page was added.
 2. Get into a vehicle: the name shows and fades. At a junction the crossing street is under it.
 3. D-pad down, and the same action on the keyboard: it shows. In a menu and on the phone it doesn't.
 4. Take the phone out while the name shows: it goes away.
-5. Both switches in ViceMenu and in Kerosene: each shows its effect, is saved in the `.ini`, and the other menu follows.
+5. Every setting in ViceMenu and in Kerosene: each shows its effect, is saved in the `.ini`, and the other menu follows.
 6. "Show on a new street" on: drive through some junctions, wait at one, then turn. It shows only after the turn.
 7. "Waypoint street" on: set a waypoint on a street, one off the road, and one on the phone.
 8. `map_dots=1`: hover a dot on the pause map. Reload the plugins (Insert): the dots are gone.
-9. Delete the `.ini` and start: it is made again. Start with one from an older version: `on_turn=0` is added.
-10. Frame time: `getPluginTime`, shown on ViceMenu's Mods page.
+9. Delete the `.ini` and start: it is made again. Start with one from an older version: the new lines are added.
+10. On the water, swimming and in a boat: the river, lake or bay shows, also under a bridge.
+11. Frame time: `getPluginTime`, shown on ViceMenu's Mods page.
 
 ## Files it reads and writes
 
 All next to the `.asi`, with fixed names. Wide paths, so any folder name works.
 
-- **`StreetNames.ini`**, section `[StreetNames]`: `waypoint`, `on_turn`, `map_dots` (0 or 1) and `trigger` (`game` or `dpad`). Made if missing,
-  read at the start. The menus write `waypoint` and `on_turn` back.
+- **`StreetNames.ini`**, section `[StreetNames]`: `waypoint`, `on_turn`, `map_dots` (0 or 1), `trigger` (`game` or `dpad`), `font`, `size` (50 to 200), `shadow` (`off`,
+  `normal`, `strong`), `x` and `y` (0 to 100). Made if missing, read at the start. The menus write all but `map_dots` and `trigger` back.
+- **`StreetNames.ttf`** and **`StreetNames-font-license.txt`:** the font that comes with the plugin and its licence, written when it's chosen and they're missing.
+- **`signpainter*.otf`, `.ttf`, `.ttc`**, or the file `font=` names: optional, read only.
 - **`StreetNames.txt`**, optional, read only: `code<TAB>text key hash<TAB>name`, the first two as hex, `#` for comments. Its lines replace or
   add single names. A line that can't be read is skipped and the built-in name stays.
 - **`StreetNames.log`:** each new street with its position, codes not in the table, switches. The file stays open, because opening it for each line was slow,
@@ -136,29 +180,44 @@ ViceHook 0.31), so keep the number asked every frame small and look at several s
 - "Show on a new street" was tested by moving the car onto another street with a console command. A real drive with it: unverified.
 - 0.7.1 to 0.7.3 were tested on VODKA. The last full test on larp-more-better was 0.7.0.
 - The waypoint line in its present style, and the switch pages themselves, weren't looked at when they were made: unverified.
-- There is no check of the game version. On another version the plugin runs as long as the native exists, and roads that changed would show a code.
+- 0.8.0 in game (2026-12-24, VODKA 0.9.2 with VISE 0.9.8 and 0.9.9, on a copy of a save): 49 of the 66 waters shown with the right name, swimming; the other 17 test
+  spots were dry ground. In the five pictures with the game's own label (blue, bottom left), it said the same. In a dinghy, a jet ski, a motorboat and a sailboat the bay came up
+  on getting in. Every font, size and shadow was set through ViceMenu's registry.
+- Not tried in game: Kerosene's page by hand (offline only), plain ViceHook, larp-more-better, the frame time (VISE's `getPluginTime` gives -1).
+- `menuLeave()`: offline only. Three reloads in game gave no fault, but an addon without the fix gave none either. The fault itself was seen once, with Fair Profile 0.5.2.
+- "Peregrine Bay" is our reading of a shape without a code, from its place. The game shows "Shoeless Keys" there.
+- There is no check of the game version. On another version the plugin runs as long as the native exists, and roads that changed would show nothing.
 
 ## Traps: these failed before
 
+- **Kerosene's tick after a reload.** Kerosene notices a second late that a plugin is gone, and calls its tick until then: a fault each time, and it switches
+  an addon off after a few. So `menuLeave()` takes the tick back in the unload handler. VISE runs that handler on its own thread.
 - **Codes are not text keys.** A map marker named with the code shows nothing. Use the text key hash.
 - **The raw d-pad** also fires while the player uses the phone. That is why the game's action is the default.
 - **ANSI paths** broke the settings in folders with letters outside the PC's code page. Only use `files.h`.
 - **A damaged `StreetNames.txt`** used to turn names into codes. The built-in table is now always loaded first.
-- **New settings:** older `.ini` files don't have them. Add the line, as `readSwitches` does for `on_turn`.
+- **New settings:** older `.ini` files don't have them. Add the line, as `readSettings` does (`added`).
 
 ## Release steps
 
 1. Change the version in `src/streetnames.cpp` in all places: the first line, the "loaded" log line, both notifications, and `kMenuMod`.
    In `README.md`: the version line, the zip's name in the install text, and Changes.
-2. Run `build.bat`, then the game checklist.
+2. Run `build.bat`, `tests\test.bat`, then the game checklist.
 3. Package. The maintainer's packaging script writes `street-names-<version>.zip` and a `.sha256`, and refuses a plugin that has a private
-   path in it. The zip holds only `vicemod.json` and `asi/StreetNames.asi`. ViceHook's installer accepts nothing besides
+   path in it. The zip holds only `vicemod.json` and `asi/StreetNames.asi` (the font and its licence are in the plugin). ViceHook's installer accepts nothing besides
    `vicemod.json`, `asi/`, `scripts/<id>/` and `data/`. The `.ini` is not in the zip, the plugin makes it.
 4. `vicemod.json`: `id` street-names, `name`, `version`, `author`, `game_build` 1.0.2.1, `needs.vicehook` 0.10.1.
 5. Check that the `.asi` in the zip is the one you tested. Tag `v<version>` and attach the zip and the `.sha256` to the release.
 6. Never commit game files, saves, logs or private paths. The maintainer decides when to push and release.
 
 This repo is the source. An older working copy elsewhere is behind it: don't copy from it.
+
+## Later
+
+- **The game's own fonts.** Its library `gfxfontlib_efigs.gfx` has 17: the menus use the GTA Art Deco family (`gta_art_deco_bold`), and `rage_italic` is the old
+  Vice City logo's. ViceHook can draw them from the player's game files (`gameAtlasSdf`, since 0.20, but it needs vicerpf before 0.32, which wasn't released
+  on 2026-12-24), and VISE's bridge only has empty stand-ins (0.9.10). It was written once, but never tried in game, so it isn't in this repository.
+  Don't ship the fonts themselves: they're Rockstar's.
 
 ## Dropped ideas
 
