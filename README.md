@@ -25,7 +25,7 @@ right corner, GTA V style.
 - Optional (`StreetNames.ini`, `map_dots=1`): named markers on the map where you entered each street; hover one on
   the pause map to see the street's name.
 
-**Version 0.8.0.** Tested in game on VODKA with VISE. Made for GTA VI 1.0.2.1 (Xbox Series build) on PC under larp and its
+**Version 0.8.1.** Tested in game on VODKA with VISE 1.0.0 and on larp-more-better. Made for GTA VI 1.0.2.1 (Xbox Series build) on PC under larp and its
 forks (VODKA, larp-more-better). Not affiliated with Rockstar Games or Take-Two.
 
 ## Install
@@ -33,7 +33,7 @@ forks (VODKA, larp-more-better). Not affiliated with Rockstar Games or Take-Two.
 You need [ViceHook](https://github.com/0x000NULL/vicehook/releases/latest) 0.10.1 or newer (or VISE). Kerosene and ViceMenu installs already
 have ViceHook. Close the game first.
 
-**Easiest:** download [`street-names-0.8.0.zip`](https://github.com/DarthPotato/street-names/releases/latest) and drop it, still zipped, onto
+**Easiest:** download [`street-names-0.8.1.zip`](https://github.com/DarthPotato/street-names/releases/latest) and drop it, still zipped, onto
 `install.bat` in the ViceHook folder you unzipped (ViceHook 0.30 or newer).
 
 **By hand, one file:** open the zip and copy `asi\StreetNames.asi` into
@@ -61,7 +61,8 @@ file `StreetNames.ttf` and its licence appear next to the plugin the first time 
 - **Size:** 50 to 200 percent.
 - **Shadow:** Off, Normal or Strong. Strong adds an outline, which helps thin fonts on a bright sky.
 
-Fonts need ViceHook 0.15 or newer (or VISE). Older ones have Plain, Bahnschrift, Impact and Georgia.
+Fonts need ViceHook 0.15 or newer (or VISE). Older ones, like the one in Kerosene 0.13.1, only have Plain, Bahnschrift, Impact and Georgia: the default looks
+as before there. Updating Kerosene or ViceHook brings the rest.
 
 ## How it works
 
@@ -73,6 +74,8 @@ for those. It never gives a code for water: the outlines of the rivers, lakes an
 
 ## Changes
 
+- **0.8.1:** says on the screen when your ViceHook is too old for the new fonts (the default looks like the old one then), and what to update:
+  when the game starts, and once more with the first name that shows 15 seconds later or after. A boat on land no longer shows a water's name on a PC that has been on for 25 days.
 - **0.8.0:** the name of the river, lake, bay or ocean you're on. A new look by default (**Plain** is the old one), and fonts, their size, a stronger
   shadow and the place on the screen in the menus. No more codes like `street 0x781644...`: where the game has no name for a place, the mod shows nothing.
   Safer with Kerosene when you reload your mods while playing.

@@ -1,4 +1,4 @@
-// Street Names 0.8.0: the street you're on, in the bottom right corner, GTA V style.
+// Street Names 0.8.1: the street you're on, in the bottom right corner, GTA V style.
 //
 // How the game names streets: PATHFIND::GET_STREET_NAME_AT_COORD gives a road's code (the joaat of its key in
 // common.rpf/data/levels/americas/locationnamelookups.meta, <RoadNames>), and that road's text key
@@ -177,7 +177,8 @@ Answer streetAt(const Vector3& at) {
 // The named water the player is on, 0: none. Swimming or in a boat it goes before a road nearby (a bridge overhead, a quay);
 // wading, and in anything else that's in the water, only where there's NO ROAD.
 uint32_t waterOf(Ped me, bool seated, const Vector3& at, bool noRoad, DWORD now) {
-    static DWORD wetUntil = 0;  // a boat is out of the water for a moment on each wave
+    static bool wet = false;  // a boat is out of the water for a moment on each wave
+    static DWORD wetAt = 0;
     Entity what = me;
     bool boat = false;
     if (seated) {
@@ -186,8 +187,8 @@ uint32_t waterOf(Ped me, bool seated, const Vector3& at, bool noRoad, DWORD now)
         boat = what.valid() && vh::invoke<BOOL>(0xA48BC4EA86630383ull, vh::invoke<uint64_t>(0x6DEF2C9A2589560Cull, what));
     }
     if (!what.valid()) return 0;
-    if (ENTITY::IS_ENTITY_IN_WATER(what)) wetUntil = now + kHoldMs;
-    else if (!boat || (int)(wetUntil - now) <= 0) return 0;
+    if (ENTITY::IS_ENTITY_IN_WATER(what)) { wet = true; wetAt = now; }
+    else if (!boat || !wet || now - wetAt >= kHoldMs) { wet = false; return 0; }
     if (!noRoad && !boat && (seated || !PED::IS_PED_SWIMMING(me))) return 0;
     const uint32_t code = waters::at(at.x, at.y);
     return find(code) ? code : 0;
@@ -217,14 +218,32 @@ constexpr float kLeft = 0.015f, kRight = 0.985f;  // the text stays between thes
 constexpr float kTop = 0.055f, kBottom = 0.885f;  // the street's line, highest and lowest
 constexpr float kStreetSize = 0.030f;
 
+// What was said about the font at the start. A message stays for 4.5 s and the save is still fading in then, so it's said
+// once more, with the first name shown kAgainMs or later.
+std::string g_again;
+constexpr DWORD kAgainMs = 15000;
+
 // The font the settings ask for. A font that can't be had is said, and Plain drawn.
 void makeFont() {
+    static bool first = true;
+    const bool atStart = first;
+    first = false;
+    g_again.clear();  // another font since: no longer true
+    const auto say = [&](const std::string& text) {
+        logf("%s", text.c_str());
+        showNotification(text.c_str());
+        if (atStart) g_again = text;
+    };
     const bool own = g_font >= fonts::kCount;
     const fonts::Choice& c = fonts::kChoices[own ? fonts::kPlain : g_font];
     const std::wstring name = own ? g_ownFont : g_font == fonts::kViceCity ? fonts::bundled(g_module) : g_font == fonts::kSignPainter ? fonts::signPainter() : c.family ? c.family : L"";
     const std::string shown = own ? fonts::utf8(g_ownFont) : c.name;
     const bool made = fonts::make(name, c, &g_face);
-    if (g_font == fonts::kViceCity && !made) logf("the font that comes with the mod %s: Plain instead", name.empty() ? "couldn't be written next to StreetNames.asi" : "needs ViceHook 0.15 or newer");
+    if (g_font == fonts::kViceCity && !made) {  // on the screen too: it looks as if the update did nothing
+        const char* why = !fonts::api().createFont ? "needs ViceHook 0.15 or newer. Kerosene 0.14 or newer brings it" :
+                          name.empty() ? "couldn't be written next to StreetNames.asi" : "can't be read";
+        say(std::string("Street Names: the new font ") + why + ". Until then: Plain.");
+    }
     if (made || g_font == fonts::kViceCity || g_font == fonts::kPlain) {
         logf("font: %s%s%s (x%.2f)", shown.c_str(), g_font == fonts::kSignPainter ? ", from " : "",
              g_font == fonts::kSignPainter ? fonts::utf8(name).c_str() : "", g_face.scale);
@@ -235,8 +254,7 @@ void makeFont() {
     if (g_font == fonts::kSignPainter && name.empty()) why = "Street Names: SignPainter isn't on this PC. Put its font file next to StreetNames.asi and choose it again.";
     else if (!fonts::api().createFont && (fonts::isFile(name) || fonts::installed(name.c_str(), 400, &m))) why = "Street Names: the font " + shown + " needs ViceHook 0.15 or newer.";
     else why = "Street Names: the font " + shown + " isn't on this PC or can't be read.";
-    logf("%s", why.c_str());
-    showNotification(why.c_str());
+    say(why);
 }
 
 // How wide it's drawn, in 0..1 of the window. Kept for a second (the window can change its size). SLOT: which line.
@@ -396,17 +414,18 @@ void scriptMain() {
     g_mapDots = _wtoi(files::iniText(kIni, kSection, L"map_dots", L"0").c_str()) != 0;
     g_rawDpad = _wcsicmp(files::iniText(kIni, kSection, L"trigger", L"game").c_str(), L"dpad") == 0;
     readSettings();
-    logf("0.8.0 loaded (ViceHook %06X, game %u): %d names (%d from StreetNames.txt)", getHookVersion(), getGameVersion(), n, g_fromFile);
+    logf("0.8.1 loaded (ViceHook %06X, game %u): %d names (%d from StreetNames.txt)", getHookVersion(), getGameVersion(), n, g_fromFile);
     if (!nativeExists(kStreetNative)) {
         logf("this game has no GET_STREET_NAME_AT_COORD: nothing to do");
         showNotification("Street Names: the street native isn't in this game");
         for (;;) WAIT(1000);
     }
-    showNotification(g_rawDpad ? "Street Names 0.8.0: on (shows on d-pad down)" : "Street Names 0.8.0: on (shows with the game's HUD)");
+    showNotification(g_rawDpad ? "Street Names 0.8.1: on (shows on d-pad down)" : "Street Names 0.8.1: on (shows with the game's HUD)");
     logf("map dots: %s; trigger: %s (StreetNames.ini)", g_mapDots ? "on" : "off", g_rawDpad ? "raw d-pad" : "the game's reveal-HUD action");
 
     logf("ViceMenu page: %s", menuAdd(g_module) ? "added" : "this ViceHook has no menu pages");
     Answer mine, shown;
+    const DWORD started = GetTickCount();
     DWORD lastQuery = 0, lastSeen = 0;
     bool lastHaveWay = false;
     Vector3 lastWayAt;
@@ -521,6 +540,11 @@ void scriptMain() {
         const float y = kBottom;
         if (g_waypoint && aw > 0) drawShadowed(0, wayLine, y - 0.032f, 0.020f, 0xFFFFFFFFu, aw);
         if (a > 0) {
+            if (!g_again.empty() && now - started >= kAgainMs) {
+                logf("said again: the font");
+                showNotification(g_again.c_str());
+                g_again.clear();
+            }
             drawShadowed(1, sample && !streetLine[0] ? "Street Names" : streetLine, y, kStreetSize, 0xFFFFFFFFu, a);
             drawShadowed(2, crossLine, y + 0.036f, 0.020f, 0xE0E0E0FFu, a);
         } else {
@@ -571,7 +595,7 @@ int sizeGet() { readSettings(); return g_size; }
 void sizeSet(int v) { move(&g_size, v, kSmallest, kLargest); }
 }  // namespace
 
-const MenuMod kMenuMod = {"io.github.darthpotato.streetnames", "Street Names", "0.8.0"};
+const MenuMod kMenuMod = {"io.github.darthpotato.streetnames", "Street Names", "0.8.1"};
 const MenuItem kMenuItems[] = {
     {MenuItem::Switch, "Waypoint street", "On: also shows the street your waypoint is on.", waypointGet, waypointSet},
     {MenuItem::Switch, "Show on a new street", "On: also shows the name when you turn onto another street in a vehicle.", onTurnGet, onTurnSet},

@@ -4,7 +4,7 @@ A ViceHook plugin that shows the street you're on in the bottom right corner, GT
 It asks the game for a street code and looks the name up in a table built into the plugin. On the water it shows the river, lake or bay.
 
 What players see (settings, install) is in [README.md](README.md). This file is for whoever changes the code.
-State described: 0.8.0, for game 1.0.2.1. "Unverified" marks what nobody has checked.
+State described: 0.8.1, for game 1.0.2.1. "Unverified" marks what nobody has checked.
 
 ## Source files
 
@@ -86,6 +86,7 @@ markers, named with the text key hash. A plugin reload removes them.
 
 - **`fonts.h`** makes the font with ViceHook's `createFont` (0.15), which takes a family in Windows or a font file. Everything is looked up with
   `GetProcAddress`. ViceHook 0.11 to 0.14 only has the built-in ones (`builtIn`), 0.10 none. What can't be had draws as Plain (`drawText`, ViceHook's own font), and the player is told why.
+  A message stays for 4.5 seconds, and at the start the save is still fading in: `g_again` says it once more, with the first name shown 15 seconds or more after the start.
 - **Size and baseline.** ViceHook draws a text from the top of its line, and fonts differ in how far down their letters start and how large they
   are. `make` reads the font's own measures with DirectWrite: the baseline is `ascent + lineGap` below the top (without the gap Gabriola and
   Bahnschrift sit wrong), and the size is scaled until capitals and small letters are as high as Segoe UI's. `larger` is a hand-set extra for narrow fonts.
@@ -178,12 +179,16 @@ ViceHook 0.31), so keep the number asked every frame small and look at several s
 
 - The names are English. Another language needs a `StreetNames.txt`. Trying one in the game isn't in our notes: unverified.
 - "Show on a new street" was tested by moving the car onto another street with a console command. A real drive with it: unverified.
-- 0.7.1 to 0.7.3 were tested on VODKA. The last full test on larp-more-better was 0.7.0.
 - The waypoint line in its present style, and the switch pages themselves, weren't looked at when they were made: unverified.
 - 0.8.0 in game (2026-12-24, VODKA 0.9.2 with VISE 0.9.8 and 0.9.9, on a copy of a save): 49 of the 66 waters shown with the right name, swimming; the other 17 test
   spots were dry ground. In the five pictures with the game's own label (blue, bottom left), it said the same. In a dinghy, a jet ski, a motorboat and a sailboat the bay came up
   on getting in. Every font, size and shadow was set through ViceMenu's registry.
-- Not tried in game: Kerosene's page by hand (offline only), plain ViceHook, larp-more-better, the frame time (VISE's `getPluginTime` gives -1).
+- 0.8.0 on VODKA with ViceHook 0.32 and no VISE (2026-12-24): names, boats, settings and a reload were right in the log. The text on the screen wasn't looked at.
+- 0.8.1 in game (2026-12-25, on copies of a save). VODKA 0.9.2 with VISE 1.0.0 and Kerosene 0.14.5: nine places, four boats, every font, size and shadow, a reload.
+  larp-more-better 0.8.1 with ViceHook 0.13 and Kerosene 0.13.1: the same places and boats, Plain in place of the fonts it can't make, the message about it on the screen.
+  0.020 ms a frame there (most 0.082).
+- One 0.8.1 run on VISE 1.0.0 stopped in the middle: the scripts no longer ran during an autosave that didn't end, while the game went on drawing. The same run again was
+  fine, with two autosaves in it. Cause unknown.
 - `menuLeave()`: offline only. Three reloads in game gave no fault, but an addon without the fix gave none either. The fault itself was seen once, with Fair Profile 0.5.2.
 - "Peregrine Bay" is our reading of a shape without a code, from its place. The game shows "Shoeless Keys" there.
 - There is no check of the game version. On another version the plugin runs as long as the native exists, and roads that changed would show nothing.

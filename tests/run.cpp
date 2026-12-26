@@ -131,7 +131,7 @@ static void tests() {
         p.run(7000); check(p.s.draws.empty(), "gone after 6 s");
         p.reveal(); check(p.find("Caravel Ct") != nullptr, "back with the HUD");
         p.s.phone = true; p.run(100); check(p.s.draws.empty(), "hidden with the phone out");
-        check(!p.logged("UNKNOWN"), "natives known to the stand-in"); check(!fs::exists(p.dir / "StreetNames.ttf"), "no font file when it isn't used");
+        check(!p.logged("UNKNOWN"), "natives known to the stand-in"); check(!fs::exists(p.dir / "StreetNames.ttf"), "no font file when it isn't used"); check(!p.noted("the new font"), "and nothing said about it");
     }
     {
         Plugin p("the default look");
@@ -139,10 +139,25 @@ static void tests() {
         check(p.ini("font") == "Vice City" && p.ini("size") == "100" && p.ini("shadow") == "normal" && p.ini("x") == "100" && p.ini("y") == "100" && p.ini("on_turn") == "0", "settings file made");
         const Draw* d = p.find("Caravel Ct");
         check(d && (g_old ? d->font == 0 : d->font >= 64) && p.s.draws.size() == 4, g_old ? "an old ViceHook: Plain" : "in the font that comes with the mod");
+        check(p.noted("the new font needs ViceHook 0.15") == g_old, "an old ViceHook: says on the screen why nothing changed");
         check(d && near_(d->y + standinRise(d->font) * d->size, 0.885f + standinRise(0) * 0.030f), "on the same baseline");
         check(p.find(g_old ? "at Egret Ln" : "at  Egret Ln") != nullptr, "a wider gap after its at"); check(!p.s.draws.empty() && d && near_(p.s.draws[0].y - d->y, 0.030f * 0.07f), "the shadow as far off as Plain's");
         check(fs::exists(p.dir / "StreetNames.ttf") && fs::file_size(p.dir / "StreetNames.ttf") == 62216, "its file is there");
-        check(p.s.notes.size() == 1 && !p.logged("UNKNOWN"), "nothing to complain about"); check(p.item("Font") && p.item("Font")->value == 0, "the menu shows it");
+        check(p.s.notes.size() == (g_old ? 2 : 1) && !p.logged("UNKNOWN"), g_old ? "that and the start, nothing else" : "nothing to complain about"); check(p.item("Font") && p.item("Font")->value == 0, "the menu shows it");
+        const size_t said = p.s.notes.size();
+        p.run(7500); p.reveal(); check(p.s.notes.size() == said, "not again while the save fades in");
+        p.run(20000); check(p.s.draws.empty() && p.s.notes.size() == said, "nor while no name shows");
+        p.reveal(); check(p.s.notes.size() == said + (g_old ? 1 : 0) && (!g_old || p.s.notes.back().find("the new font needs ViceHook 0.15") != std::string::npos), "an old ViceHook: said once more with the next name");
+        for (int i = 0; i < 5; ++i) { p.run(20000); p.reveal(); } check(p.s.notes.size() == said + (g_old ? 1 : 0), "and never after that");
+    }
+    {
+        Plugin p("another font before it's said again"); p.s.street = kCaravel; p.s.seated = true; p.run(3000);
+        p.use("Font", 1); p.run(100); const size_t said = p.s.notes.size(); p.run(30000); p.reveal(); check(p.s.notes.size() == said && p.find("Caravel Ct"), "not said again");
+        p.use("Font", 0); p.run(100); check(p.s.notes.size() == said + (g_old ? 1 : 0), "picked again: said right away"); p.run(30000); p.reveal(); check(p.s.notes.size() == said + (g_old ? 1 : 0), "and only then");
+    }
+    {
+        Plugin p("a missing font from the settings file", "[StreetNames]\nfont=NoSuchFont.ttf\n"); p.s.street = kCaravel; p.s.seated = true; p.run(500);
+        const size_t said = p.s.notes.size(); check(p.noted("NoSuchFont.ttf") && p.find("Caravel Ct"), "said, and Plain drawn"); p.run(20000); p.reveal(); check(p.s.notes.size() == said + 1, "said once more");
     }
     { Plugin p("font=default from an earlier test version", "[StreetNames]\nfont=default\n"); p.s.street = kCaravel; p.s.seated = true; p.run(300);
       check(p.item("Font") && p.item("Font")->value == 0 && p.item("Font")->max == 11, "the first one, and no choice of its own"); }
@@ -182,6 +197,49 @@ static void tests() {
         Plugin p("from one water to the next", "[StreetNames]\non_turn=1\n");
         p.s.inWater = p.s.boat = p.s.seated = true; p.s.x = 2501; p.s.y = -201; p.run(8000); check(p.s.draws.empty(), "faded");
         p.s.x = 601; p.run(2000); check(p.find("Catalan Bay") != nullptr, "shown on a new water, as on a new street");
+    }
+    {
+        Plugin p("a player's session, swimming, 15 minutes idle, then on", "[StreetNames]\non_turn=1\n");
+        p.s.street = kCaravel; p.s.x = 611; p.s.y = 1120; p.run(180000);
+        p.s.street = 0; p.s.inWater = p.s.swimming = true; p.s.x = 641; p.s.y = 1016; p.run(300); p.reveal(); check(p.find("Catalan Bay") != nullptr, "in the bay");
+        for (int i = 0; i < 80; ++i) { p.use("Font", i % 12); p.run(300); }
+        p.use("Font", 0); p.run(15 * 60000); check(p.s.draws.empty(), "faded while idle"); p.reveal(); check(p.find("Catalan Bay") != nullptr, "still there on demand");
+        p.s.inWater = p.s.swimming = false; p.s.street = kI404; p.run(300); p.reveal(); check(p.find("I-404") && !p.find("Catalan Bay"), "ashore: the road");
+        p.run(8000); p.s.seated = true; p.run(300); check(p.find("I-404") != nullptr, "into a car");
+        p.run(8000); p.s.street = kEgret; p.run(2000); check(p.find("Egret Ln") != nullptr, "onto the next road");
+    }
+    for (DWORD start : {100000u, 0x7FFFFFFFu - 1200000u, 0xFFFFFFFFu - 1200000u}) {  // as it is, 24.8 days on, 49.7 days on
+        const DWORD was = g_now;
+        g_now = start;
+        char name[40]; snprintf(name, sizeof name, "anything goes, clock %08lX", start);
+        Plugin p(name, "[StreetNames]\non_turn=1\n");
+        unsigned r = 12345;
+        const auto roll = [&](unsigned n) { r = r * 1664525u + 1013904223u; return (r >> 16) % n; };
+        const uint32_t codes[] = {0, kCaravel, kEgret, kI404, kNameless, kReported, kLakeLeonida};
+        bool clean = true, hidden = true, right = true, filled = true;
+        for (int round = 0; round < 400; ++round) {
+            for (int step = 0; step < 8; ++step) {
+                p.s.street = codes[roll(7)]; p.s.crossing = codes[roll(7)]; p.s.wayStreet = codes[roll(7)];
+                p.s.seated = roll(2); p.s.boat = p.s.seated && roll(3) == 0; p.s.inWater = roll(3) == 0; p.s.swimming = p.s.inWater && !p.s.seated && roll(2);
+                p.s.waypoint = roll(2); p.s.phone = roll(6) == 0; p.s.x = (float)roll(12000) - 6000; p.s.y = (float)roll(12000) - 6000;
+                if (roll(4) == 0) p.use("Font", roll(12));
+                if (roll(8) == 0) p.use("Size", 50 + roll(151));
+                if (roll(3) == 0) p.reveal();
+                for (int f = 0; f < 6; ++f) { p.run(50); clean &= !p.hasCode(); hidden &= !p.s.phone || p.s.draws.empty(); for (auto& d : p.s.draws) filled &= !d.text.empty(); }
+            }
+            p.s.street = kCaravel; p.s.crossing = 0; p.s.seated = p.s.boat = p.s.inWater = p.s.swimming = p.s.phone = p.s.waypoint = false; p.run(5000); p.reveal();
+            right &= p.find("Caravel Ct") && !p.find("I-404") && !p.find("Egret Ln");
+        }
+        check(clean, "never a code"); check(hidden, "never with the phone out"); check(filled, "never an empty line"); check(right, "always right again afterwards");
+        g_now = was;
+    }
+    {
+        const DWORD was = g_now;
+        g_now = 0x80000000u + 5000000u;
+        Plugin p("a boat on land, the PC on for 25 days");
+        p.s.boat = p.s.seated = true; p.s.x = 601; p.s.y = -201; p.s.street = kI404; p.run(6000); p.reveal();
+        check(p.find("I-404") && !p.find("Catalan Bay"), "the road");
+        g_now = was;
     }
     {
         Plugin p("a code of a water from the native");
