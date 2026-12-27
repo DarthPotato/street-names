@@ -25,7 +25,7 @@ right corner, GTA V style.
 - Optional (`StreetNames.ini`, `map_dots=1`): named markers on the map where you entered each street; hover one on
   the pause map to see the street's name.
 
-**Version 0.8.2.** Tested in game on VODKA and larp-more-better, with ViceHook and with VISE. Made for GTA VI 1.0.2.1 (Xbox Series build) on PC under larp and its
+**Version 0.8.2.** Tested in game on VODKA and larp-more-better (0.8.1 and 0.9.1), with ViceHook and with VISE. Made for GTA VI 1.0.2.1 (Xbox Series build) on PC under larp and its
 forks (VODKA, larp-more-better). Not affiliated with Rockstar Games or Take-Two.
 
 ## Install
