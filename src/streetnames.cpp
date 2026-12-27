@@ -1,4 +1,4 @@
-// Street Names 0.8.1: the street you're on, in the bottom right corner, GTA V style.
+// Street Names 0.8.2: the street you're on, in the bottom right corner, GTA V style.
 //
 // How the game names streets: PATHFIND::GET_STREET_NAME_AT_COORD gives a road's code (the joaat of its key in
 // common.rpf/data/levels/americas/locationnamelookups.meta, <RoadNames>), and that road's text key
@@ -50,7 +50,8 @@ int g_shadow = 1;          // StreetNames.ini [StreetNames] shadow: kShadows' in
 int g_x = 100, g_y = 100;  // StreetNames.ini [StreetNames] x and y: 0 left and top, 100 right and bottom
 int g_size = 100;          // StreetNames.ini [StreetNames] size: percent, kSmallest to kLargest
 constexpr int kSmallest = 50, kLargest = 200;
-DWORD g_placeChanged = 0;  // when a menu last moved or resized it: saved once it stays put, not at each step
+bool g_placeMoved = false;  // a menu moved or resized it: saved once it stays put, not at each step
+DWORD g_placeChanged = 0;   // when it last did
 const char* const kShadows[] = {"Off", "Normal", "Strong"};
 constexpr int kShadowCount = 3;
 HMODULE g_module = nullptr;
@@ -84,6 +85,11 @@ void logf(const char* fmt, ...) {
     logLine(tagged);
 }
 
+// On the screen, unless Kerosene's clean recording mode is on or the mod is off there.
+void tell(const char* text) {
+    if (!kerooff::quiet()) showNotification(text);
+}
+
 // ---- The table ------------------------------------------------------------------------------------------------
 struct Street {
     uint32_t code, label;
@@ -102,6 +108,19 @@ const BuiltInStreet kBuiltInStreets[] = {
 };
 int g_fromFile = 0;
 
+// One line of StreetNames.txt: code, tab, label, tab, name in UTF-8. Exactly that, or a damaged line would put rubbish in a good name's place.
+bool parseLine(char* line, uint32_t* code, uint32_t* label, char** name) {
+    for (uint32_t* n : {code, label}) {
+        const size_t digits = strspn(line, "0123456789abcdefABCDEF");
+        if (!digits || digits > 8 || line[digits] != '\t') return false;
+        *n = strtoul(line, nullptr, 16);
+        line += digits + 1;
+    }
+    line[strcspn(line, "\r\n")] = 0;
+    *name = line;
+    return *code && *line && !strchr(line, '\t') && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, line, -1, nullptr, 0) > 0;
+}
+
 // The built-in names; lines of a StreetNames.txt replace or add single ones.
 int loadTable() {
     for (const BuiltInStreet& b : kBuiltInStreets) {
@@ -113,22 +132,25 @@ int loadTable() {
     }
     FILE* f = files::open(L"StreetNames.txt", L"r");
     if (!f) return g_count;
-    char line[256];
-    while (fgets(line, sizeof line, f)) {
-        if (line[0] == '#') continue;
-        unsigned code = 0, label = 0;
-        int used = 0;
-        if (sscanf_s(line, "%x\t%x\t%n", &code, &label, &used) < 2 || used <= 0) continue;
-        char* name = line + used;
-        name[strcspn(name, "\r\n")] = 0;
-        if (!code || !name[0]) continue;
+    char line[255 + 2];  // as long as a line may be, its end and a zero
+    bool rest = false;  // still in a line that didn't fit
+    for (int lines = 0; lines < 50000 && fgets(line, sizeof line, f); ++lines) {  // a file for this has about 500: a huge one mustn't stop the game
+        if (!lines && !strncmp(line, "\xEF\xBB\xBF", 3)) memmove(line, line + 3, strlen(line + 3) + 1);  // an editor's mark for UTF-8
+        const bool skip = rest || line[0] == '#';
+        rest = !strchr(line, '\n');
+        uint32_t code = 0, label = 0;
+        char* name = nullptr;
+        if (skip || (rest && !feof(f)) || !parseLine(line, &code, &label, &name)) continue;
         int i = 0;
         while (i < g_count && g_streets[i].code != code) ++i;
         if (i >= kMaxStreets) break;
         Street& s = g_streets[i];
         s.code = code;
         s.label = label;
-        strncpy_s(s.name, name, _TRUNCATE);
+        size_t n = strlen(name);
+        if (n >= sizeof s.name) for (n = sizeof s.name - 1; n && (name[n] & 0xC0) == 0x80;) --n;  // not in the middle of a letter
+        memcpy(s.name, name, n);
+        s.name[n] = 0;
         if (i == g_count) ++g_count;
         ++g_fromFile;
     }
@@ -231,7 +253,7 @@ void makeFont() {
     g_again.clear();  // another font since: no longer true
     const auto say = [&](const std::string& text) {
         logf("%s", text.c_str());
-        showNotification(text.c_str());
+        tell(text.c_str());
         if (atStart) g_again = text;
     };
     const bool own = g_font >= fonts::kCount;
@@ -346,14 +368,45 @@ const char* const* fontNames(int* count) {  // for the menus: the choices, and t
 }
 
 int percent(const wchar_t* key, int least, int most) {
-    const int v = _wtoi(files::iniText(kIni, kSection, key, L"100").c_str());
+    const std::wstring t = files::iniText(kIni, kSection, key, L"100");
+    const int v = t.empty() ? 100 : _wtoi(t.c_str());
     return v < least ? least : v > most ? most : v;
+}
+
+// Windows reads and writes a settings file in the PC's own code page, or in UTF-16. Saved as UTF-8 by an editor, a font's name with an accent
+// or in another alphabet comes out as rubbish, and with the editor's mark in front of it even the first [section] isn't found. Such a file
+// is made UTF-16, with everything that's in it. Any other file is left alone.
+void fromUtf8() {
+    std::string all;
+    FILE* f = files::open(kIni, L"rb");
+    if (!f) return;
+    char piece[4096];
+    for (size_t n; all.size() < 65536 && (n = fread(piece, 1, sizeof piece, f)) > 0;) all.append(piece, n);
+    const bool whole = feof(f) && !ferror(f);
+    fclose(f);
+    const bool mark = !all.compare(0, 3, "\xEF\xBB\xBF");
+    if (!whole || all.find('\0') != std::string::npos || (!mark && std::none_of(all.begin(), all.end(), [](char c) { return c & 0x80; }))) return;
+    all.erase(0, mark ? 3 : 0);
+    if (all.empty()) return;
+    const int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, all.data(), (int)all.size(), nullptr, 0);
+    if (n <= 0) return;  // not UTF-8: the PC's own code page
+    std::wstring wide(n, L'\0');
+    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, all.data(), (int)all.size(), &wide[0], n);
+    wide.insert(0, 1, L'\xFEFF');
+    const std::wstring name = std::wstring(kIni) + L".new";
+    f = files::open(name.c_str(), L"wb");
+    if (!f) return;
+    const bool written = fwrite(wide.data(), sizeof(wchar_t), wide.size(), f) == wide.size();
+    const bool ok = fclose(f) == 0 && written && MoveFileExW(files::path(name.c_str()).c_str(), files::path(kIni).c_str(), MOVEFILE_REPLACE_EXISTING);
+    if (!ok) DeleteFileW(files::path(name.c_str()).c_str());
+    logf(ok ? "StreetNames.ini was UTF-8: saved as UTF-16, which Windows can read" : "StreetNames.ini is UTF-8 and couldn't be changed: letters with accents may be wrong");
 }
 
 void readSettings() {  // once: Kerosene can ask before the script starts
     static bool read = false;
     if (read) return;
     read = true;
+    fromUtf8();
     const auto text = [](const wchar_t* key, const wchar_t* otherwise) { return files::iniText(kIni, kSection, key, otherwise); };
     g_waypoint = _wtoi(text(L"waypoint", L"0").c_str()) != 0;
     g_onTurn = _wtoi(text(L"on_turn", L"0").c_str()) != 0;
@@ -378,8 +431,31 @@ void readSettings() {  // once: Kerosene can ask before the script starts
 void save(const wchar_t* key, const wchar_t* value) {
     if (!files::iniWrite(kIni, kSection, key, value)) {
         logf("couldn't save StreetNames.ini (error %lu)", GetLastError());
-        showNotification("Street Names: couldn't save the setting (read-only folder?). It counts until you close the game.");
+        tell("Street Names: couldn't save the setting (read-only folder?). It counts until you close the game.");
     }
+}
+
+void savePlace() {
+    if (!g_placeMoved) return;
+    g_placeMoved = false;
+    save(L"x", std::to_wstring(g_x).c_str());
+    save(L"y", std::to_wstring(g_y).c_str());
+    save(L"size", std::to_wstring(g_size).c_str());
+    logf("place: %d, %d, size %d (menu)", g_x, g_y, g_size);
+}
+
+// Switched off in Kerosene (kerosene_off.h): nothing on the screen or the map until it's on again.
+bool switchedOff() {
+    static bool was = false;
+    const bool off = kerooff::now();
+    if (off != was) {
+        was = off;
+        logf("switched %s in Kerosene", off ? "off" : "on");
+        for (int& id : g_markers) { if (off && id) mapMarkerRemove(id); id = off ? 0 : id; }
+        if (off && g_waypointMarker) mapMarkerRemove(g_waypointMarker);
+        if (off) g_waypointMarker = 0;
+    }
+    return off;
 }
 
 void scriptMain() {
@@ -411,16 +487,17 @@ void scriptMain() {
             fclose(f);
         }
     }
+    readSettings();
     g_mapDots = _wtoi(files::iniText(kIni, kSection, L"map_dots", L"0").c_str()) != 0;
     g_rawDpad = _wcsicmp(files::iniText(kIni, kSection, L"trigger", L"game").c_str(), L"dpad") == 0;
-    readSettings();
-    logf("0.8.1 loaded (ViceHook %06X, game %u): %d names (%d from StreetNames.txt)", getHookVersion(), getGameVersion(), n, g_fromFile);
+    logf("0.8.2 loaded (ViceHook %06X, game %u): %d names (%d from StreetNames.txt)", getHookVersion(), getGameVersion(), n, g_fromFile);
     if (!nativeExists(kStreetNative)) {
         logf("this game has no GET_STREET_NAME_AT_COORD: nothing to do");
         showNotification("Street Names: the street native isn't in this game");
         for (;;) WAIT(1000);
     }
-    showNotification(g_rawDpad ? "Street Names 0.8.1: on (shows on d-pad down)" : "Street Names 0.8.1: on (shows with the game's HUD)");
+    kerooff::now();  // off already?
+    tell(g_rawDpad ? "Street Names 0.8.2: on (shows on d-pad down)" : "Street Names 0.8.2: on (shows with the game's HUD)");
     logf("map dots: %s; trigger: %s (StreetNames.ini)", g_mapDots ? "on" : "off", g_rawDpad ? "raw d-pad" : "the game's reveal-HUD action");
 
     logf("ViceMenu page: %s", menuAdd(g_module) ? "added" : "this ViceHook has no menu pages");
@@ -431,16 +508,38 @@ void scriptMain() {
     Vector3 lastWayAt;
     uint32_t lastMarked = 0, wayStreet = 0;
     Turn turn;
+    Ped who = {};  // the player at the last look
     char streetLine[96] = "", crossLine[112] = "", wayLine[112] = "";
     bool sample = false;  // a setting changed where there's no street: something to look at
     DWORD showUntil = 0, wayUntil = 0;
     bool wasSeated = false, wasDown = false, wasPhone = false, wayWaits = false;
 
     for (;;) {
+        if (switchedOff()) {
+            if (g_placeMoved && GetTickCount() - g_placeChanged >= kSaveMs) savePlace();  // ViceMenu's page still works
+            showUntil = wayUntil = 0;
+            turn = {};
+            who = {};
+            sample = false;
+            wasSeated = wayWaits = g_showStreet = g_showWaypoint = lastHaveWay = false;
+            shown = {};
+            lastMarked = 0;
+            streetLine[0] = crossLine[0] = wayLine[0] = 0;
+            WAIT(250);
+            continue;
+        }
         DWORD now = GetTickCount();
         if (now - lastQuery >= kQueryMs) {
             lastQuery = now;
             Ped me = PLAYER::PLAYER_PED_ID();
+            if (!(me == who)) {  // a load, or another character: a new start, perhaps in a car already
+                who = me;
+                wasSeated = false;
+                turn = {};
+                shown = {};
+                lastMarked = 0;
+                streetLine[0] = crossLine[0] = 0;
+            }
             if (me.valid()) {
                 Vector3 at = ENTITY::GET_ENTITY_COORDS(me, TRUE);
                 mine = streetAt(at);
@@ -471,11 +570,12 @@ void scriptMain() {
                         lastMarked = a.street;
                     }
                     lastSeen = now;
-                } else if (shown.street && now - lastSeen > kHoldMs) {
-                    shown = {};
-                    lastMarked = 0;  // back on the same street later: a new marker
-                    streetLine[0] = crossLine[0] = 0;
                 }
+            }
+            if (shown.street && now - lastSeen > kHoldMs) {
+                shown = {};
+                lastMarked = 0;  // back on the same street later: a new marker
+                streetLine[0] = crossLine[0] = 0;
             }
             bool haveWay = HUD::IS_WAYPOINT_ACTIVE() != 0;
             if (haveWay) {
@@ -512,13 +612,7 @@ void scriptMain() {
             if (told < 5) { ++told; logf("the game's reveal-HUD action fired: showing the street"); }
         }
         if (g_fontChanged) { g_fontChanged = false; makeFont(); }
-        if (g_placeChanged && now - g_placeChanged >= kSaveMs) {
-            g_placeChanged = 0;
-            save(L"x", std::to_wstring(g_x).c_str());
-            save(L"y", std::to_wstring(g_y).c_str());
-            save(L"size", std::to_wstring(g_size).c_str());
-            logf("place: %d, %d, size %d (menu)", g_x, g_y, g_size);
-        }
+        if (g_placeMoved && now - g_placeChanged >= kSaveMs) savePlace();
         // The phone sits in the same corner: nothing is drawn while it's out. A waypoint set on it shows afterwards.
         const bool phone = phoneOut();
         if (phone != wasPhone) {
@@ -536,19 +630,19 @@ void scriptMain() {
         if (g_showStreet) { g_showStreet = false; showUntil = now + kShowMs; sample = true; }
         if (wayWaits) { wayWaits = false; wayUntil = now + kShowMs; }
         float a = shownAlpha(showUntil, now);
+        if (a <= 0) sample = false;
+        if (kerooff::g_clean) { WAIT(0); continue; }  // Kerosene's clean recording mode
         float aw = a > shownAlpha(wayUntil, now) ? a : shownAlpha(wayUntil, now);
         const float y = kBottom;
         if (g_waypoint && aw > 0) drawShadowed(0, wayLine, y - 0.032f, 0.020f, 0xFFFFFFFFu, aw);
         if (a > 0) {
             if (!g_again.empty() && now - started >= kAgainMs) {
                 logf("said again: the font");
-                showNotification(g_again.c_str());
+                tell(g_again.c_str());
                 g_again.clear();
             }
             drawShadowed(1, sample && !streetLine[0] ? "Street Names" : streetLine, y, kStreetSize, 0xFFFFFFFFu, a);
             drawShadowed(2, crossLine, y + 0.036f, 0.020f, 0xE0E0E0FFu, a);
-        } else {
-            sample = false;
         }
         WAIT(0);
     }
@@ -585,7 +679,8 @@ const char* const* shadowNames(int* count) { *count = kShadowCount; return kShad
 void move(int* to, int v, int least = 0, int most = 100) {
     *to = v < least ? least : v > most ? most : v;
     g_showStreet = true;
-    g_placeChanged = GetTickCount() | 1;
+    g_placeChanged = GetTickCount();
+    g_placeMoved = true;
 }
 int xGet() { readSettings(); return g_x; }
 void xSet(int v) { move(&g_x, v); }
@@ -593,9 +688,18 @@ int yGet() { readSettings(); return g_y; }
 void ySet(int v) { move(&g_y, v); }
 int sizeGet() { readSettings(); return g_size; }
 void sizeSet(int v) { move(&g_size, v, kSmallest, kLargest); }
+void unloading() {
+    menuLeave();
+    savePlace();  // moved less than a second ago
+}
 }  // namespace
+#define MOD_ID "io.github.darthpotato.streetnames"
+const char* const kerooff::id = MOD_ID;
 
-const MenuMod kMenuMod = {"io.github.darthpotato.streetnames", "Street Names", "0.8.1"};
+#define MOD_NAME "Street Names"
+#define MOD_VERSION "0.8.2"
+KEROSENE_ADDON_MANIFEST(MOD_ID, MOD_NAME, MOD_VERSION, 0);  // the same as in kerosene_addon_info: the Workshop reads it from the file
+const MenuMod kMenuMod = {MOD_ID, MOD_NAME, MOD_VERSION};
 const MenuItem kMenuItems[] = {
     {MenuItem::Switch, "Waypoint street", "On: also shows the street your waypoint is on.", waypointGet, waypointSet},
     {MenuItem::Switch, "Show on a new street", "On: also shows the name when you turn onto another street in a vehicle.", onTurnGet, onTurnSet},
@@ -613,7 +717,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
         g_module = module;
         // ViceHook loads a copy from %TEMP%, but GetModuleFileName gives the mods folder's path.
         files::init(module);
-        unloadHandlerRegister(module, menuLeave);
+        unloadHandlerRegister(module, unloading);
         scriptRegister(module, scriptMain);
     } else if (reason == DLL_PROCESS_DETACH) {
         scriptUnregister(module);

@@ -15,13 +15,16 @@ struct Standin {
     float x = 1, y = 2;                  // the player's spot (not 500: that's the waypoint's)
     bool inWater = false, swimming = false, boat = false;
     uint32_t street = 0, crossing = 0, wayStreet = 0;  // what the street native answers for the player's spot and the waypoint's
-    bool seated = false, waypoint = false, reveal = false, phone = false;
+    bool seated = false, waypoint = false, reveal = false, phone = false, nobody = false;
+    int person = 1;                      // which character the player is
+    // nobody: the game has no player ped (a load)
     // read by the test
     void (*script)() = nullptr;
     void (*leave)() = nullptr;           // the unload handler
     std::vector<Draw> draws;             // this frame's
     std::vector<std::string> notes, log;
     std::vector<Item> items;
+    int markersAdded = 0, markersGone = 0;
     void* scriptFiber = nullptr;
     void* testFiber = nullptr;
 };

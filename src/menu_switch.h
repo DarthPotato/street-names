@@ -9,6 +9,7 @@
 #include <string>
 #include "main.h"
 #include "../sdk/kerosene/kerosene_addon.h"
+#include "kerosene_off.h"
 
 struct MenuMod {
     const char *id, *name, *version;  // its Kerosene addon id, its name (the page's title), its version
@@ -58,7 +59,7 @@ inline void menuLeave() {
     using namespace menuitems;
     const KeroseneApiV1* const kero = g_kero;
     g_kero = nullptr;
-    g_keroTicks = false;
+    g_keroTicks = kerooff::g_clean = false;
     __try {
         if (kero) kero->register_tick(kero->context, nullptr, nullptr);
     } __except (EXCEPTION_EXECUTE_HANDLER) {  // Kerosene went first
@@ -104,11 +105,17 @@ inline bool menuAdd(HMODULE self) {
         it.ctx = reinterpret_cast<void*>((intptr_t)i);
         g_item[i] = itemAdd(g_page, &it);
         all &= g_item[i] >= 0;
-        VhMenuItem info{};
-        info.size = sizeof info;
-        info.kind = VH_ITEM_INFO;
-        info.label = m.description;
-        itemAdd(g_page, &info);
+        for (std::string left = m.description; !left.empty();) {  // ViceMenu doesn't wrap: about 44 letters fit
+            size_t n = left.size() > 44 ? left.rfind(' ', 44) : left.size();
+            if (n == std::string::npos) n = left.size();
+            const std::string line = left.substr(0, n);
+            left.erase(0, n + 1);
+            VhMenuItem info{};
+            info.size = sizeof info;
+            info.kind = VH_ITEM_INFO;
+            info.label = line.c_str();
+            itemAdd(g_page, &info);
+        }
     }
     return all;
 }
@@ -127,6 +134,8 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
     if (api->abi_major != KEROSENE_ADDON_ABI_MAJOR) return KEROSENE_UNSUPPORTED_ABI;
     using namespace menuitems;
     g_kero = api;
+    kerooff::set(false);
+    kerooff::g_clean = KEROSENE_API_HAS(api, get_state) && (api->get_state(api->context) & KEROSENE_STATE_CLEAN_MODE);
     for (int& want : g_keroWant) want = kNothing;
     const KeroMenu menu = api->menu_create(api->context, kMenuMod.name);
     for (int i = 0; i < kMenuItemCount; ++i) {
@@ -144,6 +153,8 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
         }
     }
     g_keroTicks = api->register_tick(api->context, [](void*, double) {
+        const KeroseneApiV1* const kero = g_kero;
+        kerooff::g_clean = kero && KEROSENE_API_HAS(kero, get_state) && (kero->get_state(kero->context) & KEROSENE_STATE_CLEAN_MODE);
         for (int i = 0; i < kMenuItemCount; ++i) {
             if (g_keroWant[i] == kNothing) continue;
             keroSet(i, g_keroWant[i]);
@@ -155,7 +166,8 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
 
 KEROSENE_EXPORT void KEROSENE_CALL kerosene_addon_shutdown(void) {
     menuitems::g_kero = nullptr;
-    menuitems::g_keroTicks = false;
+    menuitems::g_keroTicks = kerooff::g_clean = false;
+    kerooff::set(true);  // switched off or removed
     for (KeroItem& item : menuitems::g_keroItem) item = 0;
 }
 }

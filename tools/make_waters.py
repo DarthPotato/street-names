@@ -45,7 +45,7 @@ def main(xml, table, out):
         for _, _, points in waters:
             f.write('    %s,\n' % ', '.join('{%d, %d}' % p for p in points))
         f.write('};\n')
-    print(len(waters), 'waters,', sum(len(w[2]) for w in waters), 'points ->', out, '; without a name:', unnamed)
+    print(len(waters), 'outlines of', len({w[1] for w in waters}), 'waters,', sum(len(w[2]) for w in waters), 'points ->', out, '; without a name:', unnamed)
 
 
 if __name__ == '__main__':

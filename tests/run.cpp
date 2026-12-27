@@ -67,6 +67,7 @@ struct Kero {
     KeroTickFn tick = nullptr;
     void* tickUser = nullptr;
     int removed = 0;
+    uint32_t state = 0;
 };
 static Kero g_k;
 static KeroItem keroAdd(const char* label, int v, void (KEROSENE_CALL* used)(void*, int32_t), void* user) { g_k.items.push_back({label, v, used, user}); return (KeroItem)g_k.items.size(); }
@@ -76,6 +77,9 @@ static KeroseneApiV1 keroApi() {
     KeroseneApiV1 a{};
     a.abi_major = KEROSENE_ADDON_ABI_MAJOR;
     a.register_tick = [](void*, KeroTickFn fn, void* user) -> int32_t { g_k.removed += !fn; g_k.tick = fn; g_k.tickUser = user; return KEROSENE_OK; };
+    a.abi_minor = 1;
+    a.size = offsetof(KeroseneApiV1, get_state) + sizeof a.get_state;
+    a.get_state = [](void*) -> uint32_t { return g_k.state; };
     a.menu_create = [](void*, const char*) -> KeroMenu { return (KeroMenu)1; };
     a.add_toggle = [](void*, KeroMenu, const char* l, const char*, int32_t v, auto used, void* user) -> KeroItem { return keroAdd(l, v, used, user); };
     a.add_int = [](void*, KeroMenu, const char* l, const char*, int32_t v, int32_t, int32_t, int32_t, const char*, auto used, void* user) -> KeroItem { return keroAdd(l, v, used, user); };
@@ -90,7 +94,7 @@ static void tests() {
         Plugin p("Kerosene, and a reload while it's there");
         const KeroseneApiV1 api = keroApi();
         auto init = (int32_t(KEROSENE_CALL*)(const KeroseneApiV1*))GetProcAddress(p.dll, "kerosene_addon_init");
-        check(init && init(&api) == KEROSENE_OK, "its page is made");
+        check(init && init(&api) == KEROSENE_OK, "its page is made"); p.run(50); { bool fits = !p.s.items.empty(); int help = 0; for (auto& i : p.s.items) if (i.kind == 5) ++help, fits &= i.label.size() <= 44 && !i.label.empty(); check(fits && help >= 7, "help lines short enough for ViceMenu"); }
         check(g_k.items.size() == 7, "all 7 settings on it");
         p.run(500);
         const auto item = [](const char* l) -> Kero::It& { for (auto& i : g_k.items) if (i.label == l) return i; static Kero::It none; return none = {}; };
@@ -110,6 +114,69 @@ static void tests() {
         check(item("Size").value == 80, "and Kerosene is left alone after that");
         if (p.s.leave) p.s.leave();
         check(g_k.removed == 1, "once is enough");
+    }
+    {
+        Plugin p("Kerosene's clean recording mode");
+        const KeroseneApiV1 api = keroApi();
+        ((int32_t(KEROSENE_CALL*)(const KeroseneApiV1*))GetProcAddress(p.dll, "kerosene_addon_init"))(&api);
+        p.s.street = kCaravel; p.s.seated = true; p.run(500); check(p.find("Caravel Ct") != nullptr, "shown");
+        g_k.state = KEROSENE_STATE_CLEAN_MODE; if (g_k.tick) g_k.tick(g_k.tickUser, 0.05);
+        p.run(50); check(p.s.draws.empty(), "nothing is drawn in it"); p.reveal(); check(p.s.draws.empty(), "nor on demand");
+        g_k.state = 0; if (g_k.tick) g_k.tick(g_k.tickUser, 0.05); p.reveal(); check(p.find("Caravel Ct") != nullptr, "and again after it");
+        if (p.s.leave) p.s.leave();
+    }
+    {
+        const KeroseneApiV1 api = keroApi();  // Off in Kerosene: its shutdown call
+        Plugin p("switched off in Kerosene, and on again", "[StreetNames]\nmap_dots=1\nwaypoint=1\n");
+        auto init = (int32_t(KEROSENE_CALL*)(const KeroseneApiV1*))GetProcAddress(p.dll, "kerosene_addon_init"); auto down = (void(KEROSENE_CALL*)())GetProcAddress(p.dll, "kerosene_addon_shutdown");
+        init(&api); p.s.street = kCaravel; p.s.seated = p.s.waypoint = true; p.s.wayStreet = kEgret; p.run(500);
+        check(p.find("Caravel Ct") && p.s.markersAdded == 2 && !p.s.markersGone, "on, with two dots on the map");
+        p.use("Size", 90); down(); p.run(300); check(p.s.draws.empty() && p.s.markersGone == 2, "off: nothing on the screen, no dots"); p.run(1200); check(p.ini("size") == "90", "the size is saved all the same");
+        for (int i = 0; i < 10; ++i) { p.use("Up - down", 50 + i); p.run(250); } check(p.ini("y") == "100", "a slider that's moved in ViceMenu meanwhile: not saved at every step"); p.run(1500); check(p.ini("y") == "59", "but after it");
+        p.reveal(); p.run(5000); p.reveal(); check(p.s.draws.empty() && p.s.markersAdded == 2, "it stays off");
+        p.s.street = 0; init(&api); p.run(500); p.reveal(); check(!p.find("Street Names"), "on again, no street here: no sample text left over"); p.s.street = kCaravel; p.run(500); p.reveal(); check(p.find("Caravel Ct") && p.s.markersAdded == 4, "and its dots are back");
+        if (p.s.leave) p.s.leave();
+    }
+    {   // An addon that's off gets no call at all when the game starts: Kerosene's own settings say it
+        const char* const kOff = "addon_disabled=x.y,io.github.darthpotato.streetnames\r\n";
+        struct { const char *name, *settings; bool asi, on; } const cases[] = {{"a start while it's off in Kerosene", kOff, true, false}, {"a start while all addons are off", "addons_enabled=0\r\n", true, false},
+            {"a start while another addon is off", "addons_enabled=1\r\naddon_disabled=io.github.darthpotato.streetnames2\r\n", true, true}, {"off once, but Kerosene is gone", kOff, false, true}, {"Kerosene without settings yet", nullptr, true, true}};
+        for (const auto& c : cases) {
+            Plugin p(c.name); if (c.asi) std::ofstream(p.dir / "Kerosene.asi") << "x"; fs::create_directories(p.dir / "Kerosene"); if (c.settings) std::ofstream(p.dir / "Kerosene" / "settings.ini", std::ios::binary) << "# Kerosene settings\r\n" << c.settings;
+            p.s.street = kCaravel; p.s.seated = true; p.run(500); check((p.find("Caravel Ct") != nullptr) == c.on && p.s.notes.empty() == !c.on, c.on ? "it's on" : "nothing shown, nothing said");
+            if (!c.on) { const KeroseneApiV1 api = keroApi(); ((int32_t(KEROSENE_CALL*)(const KeroseneApiV1*))GetProcAddress(p.dll, "kerosene_addon_init"))(&api); p.run(500); check(p.find("Caravel Ct") != nullptr, "switched on: it's there"); if (p.s.leave) p.s.leave(); }
+        }
+    }
+    {
+        Plugin p("clean recording mode, no messages and no sample text after it", "[StreetNames]\nfont=No Such Font\n"); KeroseneApiV1 api = keroApi(); g_k.state = KEROSENE_STATE_CLEAN_MODE;
+        ((int32_t(KEROSENE_CALL*)(const KeroseneApiV1*))GetProcAddress(p.dll, "kerosene_addon_init"))(&api); p.run(500); check(p.s.notes.empty(), "nothing said at the start"); p.use("Font", 2); p.run(500); check(p.s.notes.empty() && p.s.draws.empty(), "nor for a font that isn't there");
+        p.use("Size", 110); p.run(7000); g_k.state = 0; if (g_k.tick) g_k.tick(g_k.tickUser, 0.05); p.reveal(); check(!p.find("Street Names"), "no sample text left over"); if (p.s.leave) p.s.leave();
+    }
+    {
+        Plugin p("another character, in a car too"); p.s.street = kCaravel; p.s.seated = true; p.run(7000); check(p.s.draws.empty(), "faded"); p.s.person = 2; p.s.street = kEgret; p.run(300); check(p.find("Egret Ln") && !p.find("Caravel Ct"), "shown at once");
+        p.run(7000); p.s.person = 1; p.s.street = 0; p.run(300); p.reveal(); check(!p.find("Egret Ln"), "the other one's street doesn't stay");
+    }
+    {
+        Plugin p("moved right before a reload, clock near its turn"); p.run(500);
+        const DWORD was = g_now; p.use("Left - right", 30); if (p.s.leave) p.s.leave(); check(p.ini("x") == "30", "saved");
+        g_now = 200000; p.use("Up - down", 40); SwitchToFiber(p.s.scriptFiber); check(p.ini("y") == "100", "nor in the same moment"); p.run(500); check(p.ini("y") == "100", "an even moment: not saved while it moves"); p.run(1000); check(p.ini("y") == "40", "saved after"); g_now = was + 100000;
+    }
+    {
+        Plugin p("a load, then in a car"); p.s.street = kCaravel; p.s.seated = true; p.run(7000); check(p.s.draws.empty(), "faded");
+        p.s.nobody = true; p.run(6000); p.reveal(); check(!p.find("Caravel Ct"), "nobody there: the old street goes");
+        p.s.nobody = false; p.s.street = kEgret; p.run(500); check(p.find("Egret Ln") != nullptr, "in a car again: shown");
+    }
+    { Plugin p("empty lines in the settings file", "[StreetNames]\nfont=Plain\nx=\ny=\nsize=\n"); p.s.street = kCaravel; p.s.seated = true; p.run(500);
+      const Draw* d = p.find("Caravel Ct"); check(d && near_(d->x, 0.985f) && near_(d->y, 0.885f) && near_(d->size, 0.030f), "the usual place and size"); }
+    { Plugin p("a font's name in a UTF-8 file", "[StreetNames]\nfont=Caf\xC3\xA9 Nord\n"); p.s.street = kCaravel; p.s.seated = true; p.run(500);
+      check(g_old || p.noted("Caf\xC3\xA9 Nord isn't on this PC"), "read right"); p.use("Font", 1); check(p.ini("font") == "Plain", "another one is saved"); p.use("Font", 12); wchar_t v[99]; GetPrivateProfileStringW(L"StreetNames", L"font", L"", v, 99, (p.dir / "StreetNames.ini").c_str()); check(!wcscmp(v, L"Caf\u00E9 Nord"), "and written back as it was"); }
+    {   // which settings files are changed, and that nothing in them is lost
+        const std::string bom = "\xEF\xBB\xBF"; const auto bytes = [](Plugin& p) { std::ifstream f(p.dir / "StreetNames.ini", std::ios::binary); return std::string(std::istreambuf_iterator<char>(f), {}); }; const std::string rest = "waypoint=1\r\non_turn=1\r\nsize=120\r\nshadow=off\r\nx=3\r\ny=4\r\n";
+        { Plugin p("UTF-8 with an editor's mark right before the section", (bom + "[StreetNames]\r\n; mine: \xC3\xA9\r\nfont=Plain\r\nmap_dots=1\r\n" + rest).c_str()); p.s.street = kCaravel; p.s.seated = true; p.run(500); const std::string b = bytes(p); const Draw* d = p.find("Caravel Ct");
+          check(d && near_(d->size, 0.036f) && p.s.markersAdded == 1, "its settings count, all of them"); check(b.substr(0, 2) == "\xFF\xFE" && b.find(std::string("m\0i\0n\0e\0:\0 \0\xE9\0", 14)) != std::string::npos, "the player's own remark is still there"); check(!fs::exists(p.dir / "StreetNames.ini.new"), "nothing left lying around"); p.use("Size", 80); p.run(1500); check(p.ini("size") == "80", "and it can be written"); }
+        { const std::string t = "[StreetNames]\r\n; caf\xE9\r\nfont=Plain\r\n" + rest; Plugin p("the PC's own code page", t.c_str()); p.run(500); check(bytes(p) == t, "left alone"); }
+        { const std::string t = "[StreetNames]\r\nfont=Plain\r\n" + rest; Plugin p("plain letters only", t.c_str()); p.run(500); check(bytes(p) == t, "left alone"); }
+        { Plugin p("UTF-16 with a name that looks like UTF-8"); std::wstring w = L"\xFEFF[StreetNames]\r\nfont=\u00C2\u00A3 Nord\r\n"; for (char ch : rest) w += ch; std::ofstream(p.dir / "StreetNames.ini", std::ios::binary).write((const char*)w.data(), w.size() * 2); const std::string t = bytes(p); p.run(500); check(bytes(p) == t && (g_old || p.noted("\xC2\xA3 Nord") || p.noted("\xC3\x82\xC2\xA3 Nord")), "left alone"); check(g_old || p.noted("\xC3\x82\xC2\xA3 Nord isn't"), "and read as it is"); }
     }
     {
         Plugin p("a reload without Kerosene");
@@ -248,6 +315,15 @@ static void tests() {
     {
         Plugin p("names from StreetNames.txt", nullptr, false, "78164412\t00000001\tMy Pond\n");
         p.s.street = kReported; p.s.seated = true; p.run(500); check(p.find("My Pond") != nullptr, "a code the player named");
+    }
+    {
+        std::string t = "\xEF\xBB\xBF" "78164412\t00000001\tMy Pond\n00352E82 00000001 Spaces\n0A0D6A5C\t\tNo Label\n0A0D6A5C\n0A0D6A5Cxyz\t1\tRubbish\n";
+        t += "2CE6D75A\t1\t" + std::string(300, 'x') + "00352E82\t1\tTail\nC10DC0E0\t1\t" + std::string(62, 'a') + "\xC3\xA9\xC3\xA9\n00352E82\t1\tMine";
+        Plugin p("a damaged StreetNames.txt", nullptr, false, t.c_str()); p.s.seated = true;
+        const auto on = [&](uint32_t c) { p.s.street = c; p.run(300); p.reveal(); };
+        on(kReported); check(p.find("My Pond") != nullptr, "the first line, after the mark for UTF-8"); on(kEgret); check(p.find("Egret Ln") != nullptr, "bad lines change nothing");
+        on(kCaravel); check(p.find("Mine") != nullptr, "the last line, without an end"); check(p.logged("(3 from StreetNames.txt)"), "three good ones");
+        on(kI404); bool whole = false; for (auto& d : p.s.draws) whole |= d.text.compare(0, 62, std::string(62, 'a')) == 0 && (d.text.size() == 62 || d.text.size() % 2 == 0); check(whole, "a long name isn't cut in the middle of a letter");
     }
     {
         Plugin p("a turn past a nameless road", "[StreetNames]\non_turn=1\n");

@@ -4,7 +4,7 @@ A ViceHook plugin that shows the street you're on in the bottom right corner, GT
 It asks the game for a street code and looks the name up in a table built into the plugin. On the water it shows the river, lake or bay.
 
 What players see (settings, install) is in [README.md](README.md). This file is for whoever changes the code.
-State described: 0.8.1, for game 1.0.2.1. "Unverified" marks what nobody has checked.
+State described: 0.8.2, for game 1.0.2.1. "Unverified" marks what nobody has checked.
 
 ## Source files
 
@@ -12,10 +12,11 @@ State described: 0.8.1, for game 1.0.2.1. "Unverified" marks what nobody has che
 | --- | --- |
 | `src/streetnames.cpp` | Everything: table, street lookup, when to show, drawing, map markers, settings, log |
 | `src/fonts.h` | The fonts to choose from: finding one, making it with ViceHook, its size and baseline |
-| `src/waters.h`, `src/waters.inc` | The water at a spot. The `.inc` is generated: 66 outlines, 1233 points, about 5 KB |
+| `src/waters.h`, `src/waters.inc` | The water at a spot. The `.inc` is generated: 66 outlines of 65 waters (the Kalaga River has two), 1233 points, about 5 KB |
 | `src/font.rc`, `third_party/` | The font that comes with the plugin, Yellowtail (Apache 2.0) |
 | `src/streets.inc` | Generated: the game's 409 roads and 66 waters as `{code, text key hash, "name"}`, English |
 | `src/menu_switch.h` | Switches, choices and numbers in ViceMenu and Kerosene. The Fair Profile mod has an older one with switches only |
+| `src/kerosene_off.h` | Kerosene's Off switch. Kerosene only tells the addon to stop, and says nothing at all at a start while it's off; ViceHook runs our script on. So the script asks this file, which looks in Kerosene's own `settings.ini` at the start (`addons_enabled`, `addon_disabled`). The same file in all three mods (Street Names, Fair Profile, Bumper Stickers) |
 | `src/files.h` | The plugin's files next to the `.asi`, with wide paths |
 | `tools/make_table.py` | Makes a `StreetNames.txt` from the game's files (any language) |
 | `tools/table_to_inc.py` | Turns that into `src/streets.inc` |
@@ -105,6 +106,9 @@ markers, named with the text key hash. A plugin reload removes them.
   page is missing and the rest works. The log says which.
 - **Kerosene > Addons:** Kerosene finds the plugin by the three `kerosene_addon_*` exports at the end of the header. It can ask for
   the values before our script has started, so `readSettings` reads them on the first question.
+- ViceMenu doesn't wrap a help line: `menuAdd` cuts it into pieces of at most 44 letters.
+- **Kerosene's Off** (`kerosene_off.h`): `switchedOff` stops the lookups and the drawing and takes the map dots away, until it's on again.
+- **Kerosene's clean recording mode:** nothing may be drawn over the game. The tick notes it in `kerooff::g_clean`, and the script draws and says nothing then (`tell`).
 - A setting changed in one menu is changed in the other. Kerosene's items are only changed from its own tick, on its own fiber
   (`g_keroWant`).
 - To use the header in another plugin: define `kMenuMod`, `kMenuItems` and `kMenuItemCount` (at most 8), call `menuAdd` once from
@@ -122,7 +126,7 @@ A new table (another game version or language), with [vicerpf](https://github.co
 3. `python tools/make_table.py locationnamelookups.meta american.po StreetNames.txt`. For 1.0.2.1 it writes 475 names: 409 roads and 66 waters.
 4. `python tools/table_to_inc.py StreetNames.txt src/streets.inc`
 5. `vicerpf convert <game>\levels.rpf/levels/americas/gameshapes/americascommon.rpf/americascommon/map_regions_97_water/all.zmt`, then
-   `python tools/make_waters.py all.zmt.xml StreetNames.txt src/waters.inc`. For 1.0.2.1: 66 waters, none without a name.
+   `python tools/make_waters.py all.zmt.xml StreetNames.txt src/waters.inc`. For 1.0.2.1: 66 outlines of 65 waters, none without a name.
 
 Don't commit the `.meta`, `.po` or other game files.
 
@@ -152,10 +156,12 @@ All next to the `.asi`, with fixed names. Wide paths, so any folder name works.
 
 - **`StreetNames.ini`**, section `[StreetNames]`: `waypoint`, `on_turn`, `map_dots` (0 or 1), `trigger` (`game` or `dpad`), `font`, `size` (50 to 200), `shadow` (`off`,
   `normal`, `strong`), `x` and `y` (0 to 100). Made if missing, read at the start. The menus write all but `map_dots` and `trigger` back.
+- Windows reads an `.ini` in the PC's own code page or in UTF-16. One saved as UTF-8 (with the editor's mark, or with letters that aren't plain) is made UTF-16 at the start, with
+  everything in it (`fromUtf8`). Any other file is left as it is.
 - **`StreetNames.ttf`** and **`StreetNames-font-license.txt`:** the font that comes with the plugin and its licence, written when it's chosen and they're missing.
 - **`signpainter*.otf`, `.ttf`, `.ttc`**, or the file `font=` names: optional, read only.
 - **`StreetNames.txt`**, optional, read only: `code<TAB>text key hash<TAB>name`, the first two as hex, `#` for comments. Its lines replace or
-  add single names. A line that can't be read is skipped and the built-in name stays.
+  add single names. A line that isn't exactly that, or is longer than 255 bytes, is skipped and the built-in name stays.
 - **`StreetNames.log`:** each new street with its position, codes not in the table, switches. The file stays open, because opening it for each line was slow,
   and others can read it meanwhile. It is added to forever and never shortened. The lines also go to `ViceHook.log`.
 
@@ -187,6 +193,12 @@ ViceHook 0.31), so keep the number asked every frame small and look at several s
 - 0.8.1 in game (2026-12-25, on copies of a save). VODKA 0.9.2 with VISE 1.0.0 and Kerosene 0.14.5: nine places, four boats, every font, size and shadow, a reload.
   larp-more-better 0.8.1 with ViceHook 0.13 and Kerosene 0.13.1: the same places and boats, Plain in place of the fonts it can't make, the message about it on the screen.
   0.020 ms a frame there (most 0.082).
+- 0.8.2 in game (2026-12-26, VODKA, copy of a save, made-up pad). Kerosene 0.15.0 with ViceHook 0.34.0: update from 0.8.1 while playing with the settings kept, the name with
+  the game's HUD and with the raw d-pad, hidden during a phone call, off and on in Kerosene, still off after a reload and after a restart, nothing drawn in clean recording mode.
+  0.06 to 0.07 ms a frame (most 0.44). Kerosene 0.13.5 with ViceHook 0.15.0: start, off, reload, on, the name with the raw d-pad. Offline only: the start of a load in a car,
+  changing the character, a UTF-8 `StreetNames.ini`, damaged lines in `StreetNames.txt`.
+- 0.8.2 again the same day, copies of a save, three plugin reloads each, off and on in Kerosene, streets and the font found: VODKA with ViceHook 0.35.0, larp-more-better 0.8.1
+  with VISE 1.0.1, VODKA with VISE 0.9.9 and Kerosene 0.13.1. No faults.
 - One 0.8.1 run on VISE 1.0.0 stopped in the middle: the scripts no longer ran during an autosave that didn't end, while the game went on drawing. The same run again was
   fine, with two autosaves in it. Cause unknown.
 - `menuLeave()`: offline only. Three reloads in game gave no fault, but an addon without the fix gave none either. The fault itself was seen once, with Fair Profile 0.5.2.

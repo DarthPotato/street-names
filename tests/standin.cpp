@@ -33,7 +33,7 @@ uint64_t* nativeCall() {
     memset(g_ret, 0, sizeof g_ret);
     const auto spot = [](float x, float y) { const float v[3] = {x, y, 3}; memcpy(g_ret, v, sizeof v); };
     switch (g_id) {
-    case NATIVE_PLAYER_PED_ID: g_ret[0] = 1; break;
+    case NATIVE_PLAYER_PED_ID: g_ret[0] = g.nobody ? 0 : g.person; break;
     case NATIVE_GET_ENTITY_COORDS: spot(g.x, g.y); break;
     case NATIVE_GET_WAYPOINT_COORDS: spot(500, 2); break;
     case NATIVE_GET_STREET_NAME_AT_COORD: {
@@ -66,9 +66,9 @@ void logLine(const char* s) { g.log.push_back(s); }
 void showNotification(const char* s) { g.notes.push_back(s); }
 uint32_t getGameVersion() { return 1794606036; }
 BOOL getPadState(VhPad*) { return FALSE; }
-int mapMarkerAdd(Vector3, uint32_t) { return 1; }
+int mapMarkerAdd(Vector3, uint32_t) { return ++g.markersAdded; }
 BOOL mapMarkerName(int, uint32_t) { return TRUE; }
-BOOL mapMarkerRemove(int) { return TRUE; }
+BOOL mapMarkerRemove(int) { ++g.markersGone; return TRUE; }
 int menuPageAdd(HMODULE, const char*) { g.items.clear(); return 1; }
 int menuItemAdd(int, const VhMenuItem* i) {
     g.items.push_back({i->kind, i->label ? i->label : "", i->options ? i->options : "", i->value, i->min, i->max, i->callback, i->ctx});
