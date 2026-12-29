@@ -13,7 +13,8 @@ ${CXX:-g++} $FLAGS -fPIC -fvisibility=hidden -fno-exceptions -fno-rtti -fno-thre
 g++ $FLAGS -rdynamic test.cpp -o $OUT/test -ldl
 for how in plain own broken; do
     rm -rf $OUT/mod && mkdir -p $OUT/mod $OUT/pictures
-    font=; [ $how = plain ] || font=../third_party/Yellowtail-Regular.ttf
+    own="../third_party/Yellowtail-Regular.ttf $how"
+    [ $how != plain ] || own=
     echo "== $how"
-    $OUT/test $OUT/libstreetnames.so $OUT/pictures $OUT/mod $font $how
+    $OUT/test $OUT/libstreetnames.so $OUT/pictures $OUT/mod $own
 done

@@ -23,6 +23,7 @@ State described: 0.8.2, for game 1.0.2.1. "Unverified" marks what nobody has che
 | `tools/make_waters.py` | Makes `src/waters.inc` from the game's map layer of waters |
 | `StreetNames.ini` | An example with comments. The plugin writes its own, slightly different one: see `scriptMain` |
 | `tests/` | Offline tests: a stand-in `ViceHook.dll` and a runner for the built plugin |
+| `pengvin/` | The native Linux version: see [below](#the-linux-version-pengvin) |
 | `sdk/` | ViceHook SDK and Kerosene's addon header, with their licences |
 
 There are no hooks, no fixed addresses and no memory writes. It only uses natives and ViceHook's functions.
@@ -129,6 +130,23 @@ A new table (another game version or language), with [vicerpf](https://github.co
    `python tools/make_waters.py all.zmt.xml StreetNames.txt src/waters.inc`. For 1.0.2.1: 66 outlines of 65 waters, none without a name.
 
 Don't commit the `.meta`, `.po` or other game files.
+
+## The Linux version (`pengvin/`)
+
+PengVIn loads only native `.so` mods, through an interface of its own ("mod ABI v1"). `pengvin/streetnames.cpp` has the same rules as
+`src/streetnames.cpp`, written again for it. It shares `src/streets.inc`, `src/waters.h` and Yellowtail. **A change to when or what is shown belongs in both.**
+
+- `pengvin_abi.h` describes the part of the interface that the mod uses, in our own words, so the mod stays MIT: PengVIn's C++ helper
+  `pengvin_mod.hpp` is GPL. On 2026-12-28 each offset and each function's type was compared with PengVIn's `pengvin_mod.h` for ABI 1.4 and 1.9: the same.
+- `tick()` runs on the game's script thread, `overlay()` on PengVIn's drawing thread. Between them is `g_shown`, under a lock. PengVIn may change a setting on any thread.
+- `text.h` draws each line, with its shadow, into one picture (`stb_truetype`). It's made again only when the text, a setting or the screen's size changes.
+  If PengVIn takes no pictures, its own font is used.
+- Taken from other published PengVIn mods, not from documentation: an entity and a place are two cells each, a picture's colour isn't multiplied by its
+  alpha, and `mod.toml`'s lines.
+- `.github/workflows/pengvin.yml` builds it as released and runs `test.cpp` on Linux, a stand-in for PengVIn, also with the address and undefined-behaviour sanitizers.
+  The library in a release is the one from that run.
+- **Never run in the game** (2026-12-28): unverified there are the calls into the game, the place and look on the screen, and the settings in the launcher.
+- Release: `v<version>-pengvin<n>`, marked as a pre-release and never as the latest, because the links to the Windows version go to `releases/latest`.
 
 ## Tests
 

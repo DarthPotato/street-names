@@ -32,6 +32,8 @@ forks (VODKA, larp-more-better). Not affiliated with Rockstar Games or Take-Two.
 
 ## Install
 
+**Linux with PengVIn:** there is a [native test version](pengvin/README.md). The rest of this section is for ViceHook and VISE.
+
 You need [ViceHook](https://github.com/0x000NULL/vicehook/releases/latest) 0.10.1 or newer (or VISE). Kerosene and ViceMenu installs already
 have ViceHook. Close the game first.
 
@@ -95,6 +97,8 @@ Working on the code? Read [DEVELOPMENT.md](DEVELOPMENT.md) first.
 `build.bat` (MSVC 2022 Build Tools, x64) builds `build\StreetNames.asi` from `src\streetnames.cpp` against the
 ViceHook SDK in `sdk\`. The built-in table: `tools\make_table.py` (from `locationnamelookups.meta` and
 `vicerpf lang export`), then `tools\table_to_inc.py` writes `src\streets.inc` and `tools\make_waters.py` writes `src\waters.inc`.
+
+The native Linux version for PengVIn is in [`pengvin/`](pengvin/README.md).
 
 ## License
 
