@@ -1,0 +1,7 @@
+name = "Street Names"
+version = "0.8.2"
+author = "DarthPotato and Claude"
+description = "The street you are on, in the bottom right corner, GTA V style. Test version: not yet tried in the game on PengVIn."
+library = "libstreetnames.so"
+abi = "1.4"
+enabled = false

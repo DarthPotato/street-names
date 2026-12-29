@@ -1,0 +1,29 @@
+# The Linux version for PengVIn (pengvin/): built as it is released, loaded and tried on Linux without the game.
+name: PengVIn
+on:
+  push:
+    paths: ['pengvin/**', 'src/streets.inc', 'src/waters.*', 'third_party/**', '.github/workflows/pengvin.yml']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: g++, looking for mistakes
+        run: SAN="-fsanitize=address,undefined -fno-sanitize-recover=all -g" sh pengvin/build.sh
+      - name: as released
+        run: |
+          pip install ziglang==0.17.1
+          rm -rf build/pengvin
+          CXX="python3 -m ziglang c++ -target x86_64-linux-gnu.2.31" sh pengvin/build.sh
+          nm -D --defined-only build/pengvin/libstreetnames.so
+          test "$(nm -D --defined-only build/pengvin/libstreetnames.so | wc -l)" = 1
+          objdump -T build/pengvin/libstreetnames.so | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1
+          sha256sum build/pengvin/libstreetnames.so
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libstreetnames
+          path: build/pengvin/libstreetnames.so
