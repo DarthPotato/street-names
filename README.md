@@ -1,5 +1,7 @@
 # Street Names
 
+![Street Names: the street you are on, in the bottom right corner](docs/title.jpg)
+
 A [ViceHook](https://github.com/0x000NULL/vicehook) plugin for GTA VI story mode: the street you're on, in the bottom
 right corner, GTA V style.
 
